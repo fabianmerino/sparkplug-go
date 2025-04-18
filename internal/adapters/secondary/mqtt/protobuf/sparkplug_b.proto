@@ -1,0 +1,284 @@
+/**
+ * Copyright (c) 2016-2017 Cirrus Link Solutions
+ *
+ *  All rights reserved. This program and the accompanying materials
+ *  are made available under the terms of the Eclipse Public License v1.0
+ *  which accompanies this distribution, and is available at
+ *  http://www.eclipse.org/legal/epl-v10.html
+ *
+ * Contributors:
+ *   Cirrus Link Solutions
+ */
+ 
+syntax = "proto2";
+
+// Go package path
+option go_package = "github.com/fabian/sparkplug-host-app/internal/adapters/secondary/mqtt/protobuf";
+
+message Payload {
+    /*
+     * The payload timestamp in milliseconds since epoch.
+     */
+    optional uint64  timestamp = 1;
+
+    /*
+     * Legacy - The unique identifier of a grouping of EoN nodes.
+     */
+    optional string group = 2;
+
+    /*
+     * Optional field for Sparkplug host applications.
+     * 
+     * 'true' indicates that a Sparkplug host application must set this to 'true' if it
+     * is subscribing to this topic as a Sparkplug host application. 
+     * That is - it is an application subscribing to the topic that is not
+     * the primary application for the Sparkplug group.
+     */
+    optional bool isMultiPart = 3;
+    
+    /*
+     * MQTT message sequence number per topic.
+     */
+    optional uint64 seq = 4;
+    
+    /*
+     * UUID to track message and ensure we don't process duplicate messages.
+     */
+    optional string uuid = 5;
+    
+    /*
+     * Currently unused.
+     */
+    optional bytes body = 6;
+    
+    /*
+     * List of metrics.
+     */
+    repeated Metric metrics = 7;
+    
+    extensions 8 to 127;
+}
+
+message Metric {
+    /*
+     * The name of the metric.
+     */
+    optional string name = 1;
+
+    /*
+     * The unique alias of the metric.
+     */
+    optional uint64 alias = 2;
+    
+    /*
+     * The current timestamp of the metric.
+     */
+    optional uint64 timestamp = 3;
+    
+    /*
+     * The data type of the metric.
+     */
+    optional uint32 datatype = 4;
+    
+    /*
+     * Indicates if this is a historical value.
+     */
+    optional bool isHistorical = 5;
+    
+    /*
+     * Indicates if the metric is a null metric.
+     * If true, the value is not used.
+     */
+    optional bool isNull = 6;
+    
+    /*
+     * The metric value.
+     */
+    optional int32    int_value    = 7;
+    optional uint32   uint_value   = 8;
+    optional sint32   sint_value   = 9;
+    optional bool     boolean_value = 10;
+    optional float    float_value  = 11;
+    optional double   double_value = 12;
+    optional string   string_value = 13;
+    optional bytes    bytes_value  = 14;
+    optional DataSet  dataset_value = 15;
+    optional bytes    template_value = 16;
+    optional string   extension_value = 17;
+    
+    /*
+     * Indicates if the metric is a transient metric.
+     * If true, the value is not persisted in the primary MQTT server.
+     */
+    optional bool isTransient = 18;
+    
+    /*
+     * Metric metadata.
+     */
+    optional MetaData metadata = 19;
+    
+    /*
+     * PropertySet
+     */
+    optional PropertySet properties = 20;
+    
+    extensions 21 to 127;
+}
+
+message MetaData {
+    /*
+     * Indicates if the metric is multi-part.
+     */
+    optional bool   isMultiPart = 1;
+    
+    /*
+     * Information about this file such as name, type, etc.
+     */
+    optional string contentType = 2;
+    optional uint64 size = 3;
+    optional uint64 seq = 4;
+    optional string fileName = 5;
+    optional string fileType = 6;
+    optional string md5 = 7;
+    optional string description = 8;
+    
+    extensions 9 to 127;
+}
+
+message PropertyValue {
+    /*
+     * The data type of the property value.
+     */
+    optional uint32 type = 1;
+
+    /*
+     * Indicates if the property value is null.
+     * If true, the value is not used.
+     */
+    optional bool   is_null = 2;
+
+    /*
+     * The property value.
+     */
+    optional int32     int_value    = 3;
+    optional uint32    uint_value   = 4;
+    optional sint32    sint_value   = 5;
+    optional bool      boolean_value = 6;
+    optional float     float_value  = 7;
+    optional double    double_value = 8;
+    optional string    string_value = 9;
+    optional PropertySet propertyset_value = 10;
+    optional PropertySetList propertysets_value = 11;
+    
+    extensions 12 to 127;
+}
+
+message PropertySet {
+    repeated Property  keys = 1;
+    
+    extensions 2 to 127;
+}
+
+message PropertySetList {
+    repeated PropertySet propertyset = 1;
+    
+    extensions 2 to 127;
+}
+
+message Property {
+    optional string    name = 1;
+    optional PropertyValue value = 2;
+    
+    extensions 3 to 127;
+}
+
+message DataSet {
+    /*
+     * The number of columns.
+     */
+    optional uint64 num_of_columns = 1;
+    
+    /*
+     * The list of column names.
+     */
+    repeated string columns = 2;
+    
+    /*
+     * The list of column types.
+     */
+    repeated uint32 types = 3;
+    
+    /*
+     * The list of rows.
+     */
+    repeated Row    rows = 4;
+    
+    extensions 5 to 127;
+}
+
+message Row {
+    repeated RowValue elements = 1;
+    
+    extensions 2 to 127;
+}
+
+message RowValue {
+    optional int32     int_value    = 1;
+    optional uint32    uint_value   = 2;
+    optional sint32    sint_value   = 3;
+    optional bool      boolean_value = 4;
+    optional float     float_value  = 5;
+    optional double    double_value = 6;
+    optional string    string_value = 7;
+    
+    extensions 8 to 127;
+}
+
+enum DataType {
+    // Basic Types
+    Unknown         = 0;
+    Int8            = 1;
+    Int16           = 2;
+    Int32           = 3;
+    Int64           = 4;
+    UInt8           = 5;
+    UInt16          = 6;
+    UInt32          = 7;
+    UInt64          = 8;
+    Float           = 9;
+    Double          = 10;
+    Boolean         = 11;
+    String          = 12;
+    DateTime        = 13;
+    Text            = 14;
+    
+    // Arrays/Vectors of basic types
+    UUID            = 15;
+    DataSet         = 16;
+    Bytes           = 17;
+    File            = 18;
+    Template        = 19;
+    
+    // Complex Types
+    PropertySet     = 20;
+    PropertySetList = 21;
+    
+    // Additional Metrics
+    Int8Array       = 22;
+    Int16Array      = 23;
+    Int32Array      = 24;
+    Int64Array      = 25;
+    UInt8Array      = 26;
+    UInt16Array     = 27;
+    UInt32Array     = 28;
+    UInt64Array     = 29;
+    FloatArray      = 30;
+    DoubleArray     = 31;
+    BooleanArray    = 32;
+    StringArray     = 33;
+    
+    // Additional types
+    DateTime_Milliseconds = 34;
+    DateTime_Microseconds = 35;
+    DateTime_Nanoseconds = 36;
+}
