@@ -41,8 +41,8 @@ func main() {
 	sparkplugClient, err := mqtt.NewSparkplugClient(
 		cfg.MQTT.BrokerURL,
 		cfg.MQTT.ClientID,
-		cfg.MQTT.Username, // add MQTT username
-		cfg.MQTT.Password, // add MQTT password
+		cfg.MQTT.Username,
+		cfg.MQTT.Password,
 		cfg.Sparkplug.GroupID,
 		cfg.Sparkplug.EdgeNodeID,
 		cfg.Sparkplug.HostAppID,
@@ -50,6 +50,7 @@ func main() {
 		deviceRepo,
 		metricRepo,
 		metricsPublisher,
+		cfg.Sparkplug.AutoDiscoverable,
 	)
 	if err != nil {
 		log.Fatalf("Failed to create Sparkplug client: %v", err)
@@ -88,11 +89,15 @@ func main() {
 	<-sparkplugClient.Connected()
 	log.Println("Conexión MQTT establecida, solicitando rebirth...")
 
-	// Request rebirth for all nodes
-	log.Println("Requesting rebirth for all nodes...")
-	err = rebirthManager.RequestRebirthForAllNodes()
-	if err != nil {
-		log.Printf("Warning: Failed to request rebirth for all nodes: %v", err)
+	// Initial discovery: request rebirth only if auto-discovery enabled
+	if cfg.Sparkplug.AutoDiscoverable {
+		log.Println("Requesting rebirth for all known nodes...")
+		err = rebirthManager.RequestRebirthForAllNodes()
+		if err != nil {
+			log.Printf("Warning: Failed to request rebirth for all nodes: %v", err)
+		}
+	} else {
+		log.Println("Auto-discovery disabled: skipping initial rebirth")
 	}
 
 	// Start rebirth scheduler

@@ -42,6 +42,8 @@ type SparkplugConfig struct {
 	GroupID    string `mapstructure:"group_id"`
 	EdgeNodeID string `mapstructure:"edge_node_id"`
 	HostAppID  string `mapstructure:"host_app_id"`
+	// AutoDiscoverable enables Sparkplug B automatic discovery via rebirth
+	AutoDiscoverable bool `mapstructure:"auto-discoverable"`
 }
 
 // LoadConfig loads the application configuration from a file and environment variables
@@ -73,6 +75,7 @@ func LoadConfig() (*Config, error) {
 	viper.BindEnv("sparkplug.group_id", "SPARKPLUG_GROUP_ID")
 	viper.BindEnv("sparkplug.edge_node_id", "SPARKPLUG_EDGE_NODE_ID")
 	viper.BindEnv("sparkplug.host_app_id", "SPARKPLUG_HOST_APP_ID") // <-- Add binding
+	viper.BindEnv("sparkplug.auto-discoverable", "SPARKPLUG_AUTO_DISCOVERABLE")
 
 	// Read configuration file
 	if err := viper.ReadInConfig(); err != nil {
@@ -120,6 +123,7 @@ func setDefaults() {
 	viper.SetDefault("sparkplug.group_id", "SparkplugGroup")
 	viper.SetDefault("sparkplug.edge_node_id", "PrimaryHost")
 	viper.SetDefault("sparkplug.host_app_id", "sparkplug-host-app-instance-1") // <-- Add default
+	viper.SetDefault("sparkplug.auto-discoverable", false)
 }
 
 // generateDefaultConfigFile creates a default configuration file
@@ -145,6 +149,7 @@ sparkplug:
   group_id: SparkplugGroup
   edge_node_id: PrimaryHost # ID for this host when acting as an EoN node
   host_app_id: sparkplug-host-app-instance-1 # Unique ID for this host application instance
+  auto-discoverable: false # Enable Sparkplug-B automatic node discovery via rebirth
 `
 
 	// Create the config directory if it doesn't exist

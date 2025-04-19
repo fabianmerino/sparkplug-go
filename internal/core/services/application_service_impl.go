@@ -39,6 +39,24 @@ func (s *applicationService) SendNodeCommand(groupID, nodeID string, metrics []p
 	return s.sparkplugPort.SendNodeCommand(groupID, nodeID, metrics)
 }
 
+// AddNode registers a new node and requests its rebirth
+func (s *applicationService) AddNode(groupID, nodeID string) (*domain.Node, error) {
+	// Save or create node
+	node, err := s.nodeRepo.FindByGroupAndNodeID(groupID, nodeID)
+	if err != nil {
+		node = domain.NewNode(groupID, nodeID)
+	}
+	if err := s.nodeRepo.Save(node); err != nil {
+		return nil, err
+	}
+	// Send rebirth command
+	err = s.sparkplugPort.SendNodeRebirthCommand(groupID, nodeID)
+	if err != nil {
+		return nil, err
+	}
+	return node, nil
+}
+
 // --- Device Operations ---
 func (s *applicationService) GetAllDevices() ([]*domain.Device, error) {
 	return s.deviceRepo.FindAll()
@@ -54,6 +72,24 @@ func (s *applicationService) GetDevicesByNodeID(nodeID string) ([]*domain.Device
 
 func (s *applicationService) SendDeviceCommand(groupID, nodeID, deviceID string, metrics []ports.MetricPayload) error {
 	return s.sparkplugPort.SendDeviceCommand(groupID, nodeID, deviceID, metrics)
+}
+
+// AddDevice registers a new device and requests its rebirth
+func (s *applicationService) AddDevice(groupID, nodeID, deviceID string) (*domain.Device, error) {
+	// Save or create device
+	device, err := s.deviceRepo.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
+	if err != nil {
+		device = domain.NewDevice(groupID, nodeID, deviceID)
+	}
+	if err := s.deviceRepo.Save(device); err != nil {
+		return nil, err
+	}
+	// Send rebirth command for device
+	err = s.sparkplugPort.SendDeviceRebirthCommand(groupID, nodeID, deviceID)
+	if err != nil {
+		return nil, err
+	}
+	return device, nil
 }
 
 // --- Metric Operations ---

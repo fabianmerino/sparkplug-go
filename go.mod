@@ -1,3 +1,4 @@
+// cSpell:disable
 module github.com/fabian/sparkplug-host-app
 
 go 1.23.0

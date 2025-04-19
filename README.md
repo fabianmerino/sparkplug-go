@@ -34,7 +34,7 @@ La aplicación utiliza arquitectura hexagonal (puertos y adaptadores) para separ
 ├── config                   # Archivos de configuración
 ├── data                     # Datos persistentes (BBolt)
 ├── internal
-│   ├── config               # Manejo de configuración 
+│   ├── config               # Manejo de configuración
 │   ├── core                 # Capa de dominio
 │   │   ├── domain           # Modelos de dominio
 │   │   └── ports            # Interfaces (puertos)
@@ -86,6 +86,8 @@ La aplicación se puede configurar de tres formas:
    - `SPARKPLUG_STORAGE_STALE_THRESHOLD`: Tiempo para marcar como STALE
    - `SPARKPLUG_GROUP_ID`: ID de grupo Sparkplug
    - `SPARKPLUG_EDGE_NODE_ID`: ID de nodo Edge para el host primario
+   - `SPARKPLUG_HOST_APP_ID`: ID único para esta instancia de la aplicación host
+   - `SPARKPLUG_AUTO_DISCOVERABLE`: Habilita el descubrimiento automático de nodos (`true` o `false`)
 
 3. **Argumentos de línea de comandos** (se prioriza sobre las opciones anteriores)
 
@@ -107,7 +109,7 @@ SPARKPLUG_MQTT_BROKER_URL=tcp://mqtt.example.com:1883 ./sparkplug-host
 
 Por defecto, la aplicación utiliza BBolt como base de datos de clave-valor para almacenar:
 - Nodos
-- Dispositivos 
+- Dispositivos
 - Métricas
 
 Los datos se guardan en el archivo especificado en `storage.path` (por defecto `data/sparkplug.db`).
@@ -116,7 +118,7 @@ La aplicación marca automáticamente como STALE los nodos y dispositivos que no
 
 Al iniciar, la aplicación:
 1. Carga los datos existentes
-2. Marca como STALE los nodos que no se han actualizado 
+2. Marca como STALE los nodos que no se han actualizado
 3. Envía comandos de REBIRTH para recuperar el estado actual
 
 ## API REST
@@ -126,10 +128,16 @@ La aplicación expone las siguientes rutas:
 - `GET /health`: Estado de salud de la aplicación
 - `GET /api/nodes`: Lista todos los nodos
 - `GET /api/nodes/:nodeID`: Obtiene un nodo por ID
+- `POST /api/nodes`: Registra un nuevo nodo y solicita su estado (rebirth).
+  - **Body**: `{"group_id": "<group_id>", "node_id": "<node_id>"}`
+  - **Ejemplo**: `curl -X POST -H "Content-Type: application/json" -d '{"group_id":"myGroup","node_id":"myNode"}' http://localhost:8080/api/nodes`
 - `POST /api/nodes/command`: Envía un comando a un nodo
 - `GET /api/devices`: Lista todos los dispositivos
 - `GET /api/devices/:deviceID`: Obtiene un dispositivo por ID
 - `GET /api/devices/node/:nodeID`: Lista todos los dispositivos de un nodo
+- `POST /api/devices`: Registra un nuevo dispositivo y solicita su estado (rebirth).
+  - **Body**: `{"group_id": "<group_id>", "node_id": "<node_id>", "device_id": "<device_id>"}`
+  - **Ejemplo**: `curl -X POST -H "Content-Type: application/json" -d '{"group_id":"myGroup","node_id":"myNode","device_id":"myDevice"}' http://localhost:8080/api/devices`
 - `POST /api/devices/command`: Envía un comando a un dispositivo
 - `GET /api/metrics`: Lista todas las métricas
 - `GET /api/metrics/:metricID`: Obtiene una métrica por ID

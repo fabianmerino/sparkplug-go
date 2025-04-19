@@ -100,6 +100,18 @@ func mapMetricsToResponseDTO(metrics []*domain.Metric) []*MetricResponseDTO {
 	return dtos
 }
 
+// DTOs for create operations
+type NodeCreateRequest struct {
+	GroupID string `json:"group_id" binding:"required"`
+	NodeID  string `json:"node_id"  binding:"required"`
+}
+
+type DeviceCreateRequest struct {
+	GroupID  string `json:"group_id"  binding:"required"`
+	NodeID   string `json:"node_id"   binding:"required"`
+	DeviceID string `json:"device_id" binding:"required"`
+}
+
 // --- Route Setup ---
 func (h *Handler) SetupRoutes(router *gin.Engine) {
 	router.GET("/health", h.healthCheck)
@@ -107,12 +119,14 @@ func (h *Handler) SetupRoutes(router *gin.Engine) {
 	{
 		nodes := api.Group("/nodes")
 		{
+			nodes.POST("", h.createNode)
 			nodes.GET("", h.getNodes)
 			nodes.GET("/:nodeID", h.getNodeByID)
 			nodes.POST("/command", h.sendNodeCommand)
 		}
 		devices := api.Group("/devices")
 		{
+			devices.POST("", h.createDevice)
 			devices.GET("", h.getDevices)
 			devices.GET("/:deviceID", h.getDeviceByID)
 			devices.GET("/node/:nodeID", h.getDevicesByNodeID)
@@ -255,4 +269,32 @@ func (h *Handler) sendDeviceCommand(c *gin.Context) {
 		Success: true,
 		Message: "Command sent successfully to device " + req.GroupID + "/" + req.NodeID + "/" + req.DeviceID,
 	})
+}
+
+func (h *Handler) createNode(c *gin.Context) {
+	var req NodeCreateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	node, err := h.appService.AddNode(req.GroupID, req.NodeID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"message": "node added and rebirth requested", "node": node})
+}
+
+func (h *Handler) createDevice(c *gin.Context) {
+	var req DeviceCreateRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": err.Error()})
+		return
+	}
+	device, err := h.appService.AddDevice(req.GroupID, req.NodeID, req.DeviceID)
+	if err != nil {
+		c.JSON(http.StatusInternalServerError, gin.H{"error": err.Error()})
+		return
+	}
+	c.JSON(http.StatusCreated, gin.H{"message": "device added and rebirth requested", "device": device})
 }
