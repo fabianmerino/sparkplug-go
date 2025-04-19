@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fabian/sparkplug-host-app/internal/adapters/primary/rest"
-	"github.com/fabian/sparkplug-host-app/internal/adapters/primary/websocket"
-	"github.com/fabian/sparkplug-host-app/internal/adapters/secondary/mqtt"
-	"github.com/fabian/sparkplug-host-app/internal/adapters/secondary/storage"
-	"github.com/fabian/sparkplug-host-app/internal/config"
-	"github.com/fabian/sparkplug-host-app/internal/core/services"
+	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/primary/rest"
+	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/primary/websocket"
+	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/mqtt"
+	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/storage"
+	"github.com/fabianmerino/sparkplug-host-app/internal/config"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/services"
 	"github.com/gin-gonic/gin"
 )
 

@@ -1,7 +1,7 @@
 package ports
 
 import (
-	"github.com/fabian/sparkplug-host-app/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
 )
 
 // NodeRepository defines the interface for node storage operations

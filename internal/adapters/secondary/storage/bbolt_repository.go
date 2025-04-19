@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fabian/sparkplug-host-app/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
 	"go.etcd.io/bbolt"
 )
 

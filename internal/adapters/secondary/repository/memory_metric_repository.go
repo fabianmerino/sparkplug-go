@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/fabian/sparkplug-host-app/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
 )
 
 // MemoryMetricRepository implements the MetricRepository interface using an in-memory map
