@@ -5,8 +5,8 @@ import (
 	"log"
 	"time"
 
-	"github.com/fabian/sparkplug-host-app/internal/core/domain"
-	"github.com/fabian/sparkplug-host-app/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/ports"
 )
 
 // RebirthManager handles sending Node Control/Rebirth commands to Edge Nodes

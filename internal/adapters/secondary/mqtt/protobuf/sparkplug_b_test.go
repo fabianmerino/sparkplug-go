@@ -3,8 +3,8 @@ package protobuf
 import (
 	"testing"
 
-	"github.com/fabian/sparkplug-host-app/internal/core/domain"
-	"github.com/fabian/sparkplug-host-app/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/ports"
 	"google.golang.org/protobuf/proto"
 )
 

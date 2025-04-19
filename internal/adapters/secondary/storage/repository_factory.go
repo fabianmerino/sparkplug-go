@@ -3,12 +3,12 @@ package storage
 import (
 	"fmt"
 
-	"github.com/fabian/sparkplug-host-app/internal/config"
-	"github.com/fabian/sparkplug-host-app/internal/core/domain" // agregado para usar domain en adaptadores
-	"github.com/fabian/sparkplug-host-app/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-host-app/internal/config"
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain" // agregado para usar domain en adaptadores
+	"github.com/fabianmerino/sparkplug-host-app/internal/core/ports"
 
 	// Importar el paquete que contiene los repositorios en memoria
-	"github.com/fabian/sparkplug-host-app/internal/adapters/secondary/repository"
+	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/repository"
 )
 
 // RepositoryFactory creates and returns repositories based on configuration

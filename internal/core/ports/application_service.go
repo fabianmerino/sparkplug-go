@@ -1,6 +1,6 @@
 package ports
 
-import "github.com/fabian/sparkplug-host-app/internal/core/domain"
+import "github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
 
 // ApplicationService define los casos de uso principales de la aplicación.
 type ApplicationService interface {
