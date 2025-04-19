@@ -48,41 +48,36 @@ type StatePayload struct {
 	Timestamp int64 `json:"timestamp"` // Milliseconds since epoch
 }
 
-// MetricPayload represents a metric in the MQTT payload
-type MetricPayload struct {
-	Name     string `json:"name"`
-	DataType string `json:"dataType"`
-	Value    any    `json:"value"`
-}
-
 // PayloadMessage represents the message payload structure
 type PayloadMessage struct {
-	Timestamp int64           `json:"timestamp"`
-	Metrics   []MetricPayload `json:"metrics"`
+	Timestamp int64                 `json:"timestamp"`
+	Metrics   []ports.MetricPayload `json:"metrics"`
 }
 
 // SparkplugClient implements the SparkplugService interface
 type SparkplugClient struct {
-	cm                    *autopaho.ConnectionManager
-	router                *paho.StandardRouter
-	brokerURL             *url.URL
-	clientID              string
-	username              string // MQTT username
-	password              string // MQTT password
-	hostAppID             string
-	nodeRepository        ports.NodeRepository
-	deviceRepository      ports.DeviceRepository
-	metricRepository      ports.MetricRepository
-	metricsPublisher      ports.MetricsPublisher
-	qos                   byte
-	groupID               string
-	edgeNodeID            string
-	mu                    sync.Mutex
-	lastSeq               map[string]uint64
-	currentBirthTimestamp int64
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	connected             chan struct{} // channel closed when connection is up
+	cm                 *autopaho.ConnectionManager
+	router             *paho.StandardRouter
+	brokerURL          *url.URL
+	clientID           string
+	username           string // MQTT username
+	password           string // MQTT password
+	hostAppID          string
+	nodeRepository     ports.NodeRepository
+	deviceRepository   ports.DeviceRepository
+	metricRepository   ports.MetricRepository
+	metricsPublisher   ports.MetricsPublisher
+	qos                byte
+	groupID            string
+	edgeNodeID         string
+	mu                 sync.Mutex
+	lastSeq            map[string]uint64
+	currentLWTimestamp int64
+	ctx                context.Context
+	cancel             context.CancelFunc
+	connected          chan struct{} // channel closed when connection is up
+	// autoDiscoverable enables creating nodes on NBIRTH
+	autoDiscoverable bool
 }
 
 // NewSparkplugClient creates a new SparkplugClient
@@ -98,6 +93,7 @@ func NewSparkplugClient(
 	deviceRepository ports.DeviceRepository,
 	metricRepository ports.MetricRepository,
 	metricsPublisher ports.MetricsPublisher,
+	autoDiscoverable bool,
 ) (*SparkplugClient, error) {
 	parsedURL, err := url.Parse(brokerURL)
 	if err != nil {
@@ -124,6 +120,7 @@ func NewSparkplugClient(
 		ctx:              ctx,
 		cancel:           cancel,
 		connected:        make(chan struct{}), // init channel
+		autoDiscoverable: autoDiscoverable,
 	}
 
 	c.router.RegisterHandler(fmt.Sprintf("%s/#", TopicPrefix), c.messageHandler)
@@ -142,12 +139,12 @@ func (c *SparkplugClient) Connect() error {
 	stateTopic := fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
 
 	c.mu.Lock()
-	c.currentBirthTimestamp = time.Now().UnixMilli()
+	c.currentLWTimestamp = time.Now().UnixMilli()
 	c.mu.Unlock()
 
 	deathPayload := StatePayload{
 		Online:    false,
-		Timestamp: c.currentBirthTimestamp,
+		Timestamp: c.currentLWTimestamp,
 	}
 	deathPayloadBytes, err := json.Marshal(deathPayload)
 	if err != nil {
@@ -168,6 +165,15 @@ func (c *SparkplugClient) Connect() error {
 		ConnectPassword:               []byte(c.password),
 		WillMessage:                   &paho.WillMessage{Topic: stateTopic, Payload: deathPayloadBytes, QoS: c.qos, Retain: true},
 		WillProperties:                &paho.WillProperties{ContentType: "application/json; charset=utf-8"},
+		ClientConfig: paho.ClientConfig{
+			ClientID: c.clientID,
+			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
+				func(p paho.PublishReceived) (bool, error) {
+					c.router.Route(p.Packet.Packet())
+					return false, nil
+				},
+			},
+		},
 	}
 
 	cm, err := autopaho.NewConnection(c.ctx, cliCfg)
@@ -188,31 +194,11 @@ func (c *SparkplugClient) Disconnect() error {
 		return nil
 	}
 
-	stateTopic := fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
-	disconnectTimestamp := time.Now().UnixMilli()
-	offlinePayload := StatePayload{
-		Online:    false,
-		Timestamp: disconnectTimestamp,
-	}
-	offlinePayloadBytes, err := json.Marshal(offlinePayload)
-	if err != nil {
-		log.Printf("Error marshalling offline payload for disconnect: %v", err)
-	} else {
-		pr, err := c.cm.Publish(c.ctx, &paho.Publish{
-			Topic:   stateTopic,
-			Payload: offlinePayloadBytes,
-			QoS:     c.qos,
-			Retain:  true,
-		})
-		if err != nil {
-			log.Printf("Error publishing explicit OFFLINE state to %s: %v", stateTopic, err)
-		} else if pr != nil && pr.ReasonCode != 0 && pr.ReasonCode != 16 {
-			log.Printf("Error publishing explicit OFFLINE state to %s, reason code: %d", stateTopic, pr.ReasonCode)
-		} else {
-			log.Printf("Published explicit OFFLINE state to %s: %s", stateTopic, string(offlinePayloadBytes))
-		}
-		time.Sleep(250 * time.Millisecond)
-	}
+	c.mu.Lock()
+	c.currentLWTimestamp = time.Now().UnixMilli()
+	c.mu.Unlock()
+
+	c.publishStateMessage(false, c.currentLWTimestamp)
 
 	c.cancel()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -239,51 +225,79 @@ func (c *SparkplugClient) onConnectionUp(cm *autopaho.ConnectionManager, connAck
 		close(c.connected)
 	}
 
+	// Subscribe to the host's STATE topic
 	stateTopic := fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
-
-	log.Printf("Subscriptions handled by autopaho router.")
-
-	c.mu.Lock()
-	birthTimestamp := c.currentBirthTimestamp
-	c.mu.Unlock()
-
-	if birthTimestamp == 0 {
-		log.Printf("CRITICAL: Birth timestamp is zero in onConnectionUp. Cannot publish valid Birth Certificate.")
+	if _, err := c.cm.Subscribe(c.ctx, &paho.Subscribe{
+		Subscriptions: []paho.SubscribeOptions{
+			{Topic: stateTopic, QoS: 1},
+		},
+	}); err != nil {
+		log.Printf("Error subscribing to topic %s: %v", stateTopic, err)
 		return
 	}
+	log.Printf("Subscribed to topic %s", stateTopic)
 
-	birthPayload := StatePayload{
-		Online:    true,
-		Timestamp: birthTimestamp,
+	// Subscribe to all other sparkplug topics
+	if _, err := c.cm.Subscribe(c.ctx, &paho.Subscribe{
+		Subscriptions: []paho.SubscribeOptions{
+			{Topic: fmt.Sprintf("%s/#", TopicPrefix), QoS: 0},
+		},
+	}); err != nil {
+		log.Printf("Error subscribing to sparkplug topics: %v", err)
+		return
 	}
-	birthPayloadBytes, err := json.Marshal(birthPayload)
+	log.Printf("Subscribed to all sparkplug topics")
+
+	c.publishStateMessage(true, c.currentLWTimestamp)
+}
+
+func (c *SparkplugClient) publishStateMessage(online bool, timestamp int64) {
+	stateTopic := fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
+	statePayload := StatePayload{
+		Online:    online,
+		Timestamp: timestamp,
+	}
+	statePayloadBytes, err := json.Marshal(statePayload)
 	if err != nil {
-		log.Printf("CRITICAL: Error marshalling birth certificate payload: %v. State message will not be published.", err)
+		log.Printf("CRITICAL: Error marshalling state certificate payload: %v. State message will not be published.", err)
 		return
 	}
 
 	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer pubCancel()
 
-	pr, err := cm.Publish(pubCtx, &paho.Publish{
+	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
 		Topic:   stateTopic,
-		Payload: birthPayloadBytes,
-		QoS:     c.qos,
+		Payload: statePayloadBytes,
+		QoS:     1,
 		Retain:  true,
 	})
 
 	if err != nil {
-		log.Printf("Error publishing Birth Certificate state to %s: %v", stateTopic, err)
+		log.Printf("Error publishing State Certificate to %s: %v", stateTopic, err)
 	} else if pr != nil && pr.ReasonCode != 0 && pr.ReasonCode != 16 {
-		log.Printf("Error publishing Birth Certificate state to %s, reason code: %d", stateTopic, pr.ReasonCode)
+		log.Printf("Error publishing State Certificate to %s, reason code: %d", stateTopic, pr.ReasonCode)
 	} else {
-		log.Printf("Published Birth Certificate state to %s: %s", stateTopic, string(birthPayloadBytes))
+		log.Printf("Published State Certificate to %s: %s", stateTopic, string(statePayloadBytes))
 	}
 }
 
 // stateMessageHandler handles messages received on the host's STATE topic
 func (c *SparkplugClient) stateMessageHandler(publish *paho.Publish) {
-	log.Printf("Received message on own STATE topic [%s]: %s", publish.Topic, string(publish.Payload))
+	statePayload := &StatePayload{}
+	if err := json.Unmarshal(publish.Payload, statePayload); err != nil {
+		log.Printf("Error extracting state payload: %v", err)
+		return
+	}
+	log.Printf("Received state payload: %+v", statePayload)
+	if !statePayload.Online {
+		log.Printf("Device is offline, handling accordingly...")
+		c.publishStateMessage(true, c.currentLWTimestamp)
+		log.Printf("State message published with online status: %v and timestamp: %d", true, c.currentLWTimestamp)
+	} else {
+		log.Printf("Device is online, no action needed.")
+	}
+
 }
 
 // messageHandler processes incoming MQTT messages
@@ -297,6 +311,10 @@ func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 	}
 
 	parts := strings.Split(topic, "/")
+	if len(parts) == 3 && parts[1] == "STATE" {
+		return
+	}
+
 	if len(parts) < 4 {
 		log.Printf("Invalid Sparkplug topic format: %s", topic)
 		return
@@ -310,14 +328,10 @@ func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 		deviceID = parts[4]
 	}
 
-	if messageTypeStr == "STATE" && nodeID == c.hostAppID {
-		return
-	}
-
 	messageType := MessageType(messageTypeStr)
 
 	protoPayload := &protobuf.Payload{}
-	var metrics []MetricPayload
+	var metrics []ports.MetricPayload
 
 	if err := proto.Unmarshal(payload, protoPayload); err == nil {
 		log.Printf("Received protobuf payload on topic %s seq:%d with %d metrics", topic, *protoPayload.Seq, len(protoPayload.Metrics))
@@ -337,12 +351,13 @@ func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 			log.Printf("Error extracting metrics from protobuf payload: %v", err)
 			return
 		}
-		metrics = make([]MetricPayload, len(domainMetrics))
+		metrics = make([]ports.MetricPayload, len(domainMetrics))
 		for i, m := range domainMetrics {
-			metrics[i] = MetricPayload{
-				Name:     m.Name,
-				DataType: string(m.DataType),
-				Value:    m.Value,
+			metrics[i] = ports.MetricPayload{
+				Name:      m.Name,
+				DataType:  string(m.DataType),
+				Value:     m.Value,
+				Timestamp: m.Timestamp.UnixMilli(),
 			}
 		}
 	} else {
@@ -370,6 +385,7 @@ func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 		if err != nil {
 			log.Printf("Error handling device birth: %v", err)
 		}
+		c.processMetrics(groupID, nodeID, deviceID, metrics)
 	case DDEATH:
 		err := c.HandleDeviceDeath(groupID, nodeID, deviceID)
 		if err != nil {
@@ -388,6 +404,10 @@ func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 func (c *SparkplugClient) HandleNodeBirth(groupID, nodeID string) error {
 	node, err := c.nodeRepository.FindByGroupAndNodeID(groupID, nodeID)
 	if err != nil {
+		if !c.autoDiscoverable {
+			// Skip unknown nodes when auto-discovery disabled
+			return nil
+		}
 		node = domain.NewNode(groupID, nodeID)
 	}
 
@@ -398,27 +418,6 @@ func (c *SparkplugClient) HandleNodeBirth(groupID, nodeID string) error {
 
 	if err := c.metricsPublisher.PublishNodeUpdate(node); err != nil {
 		return err
-	}
-
-	topic := fmt.Sprintf("%s/%s/%s/%s", TopicPrefix, groupID, NBIRTH, c.edgeNodeID)
-	payload, err := protobuf.CreateSparkplugPayload(nil)
-	if err != nil {
-		return fmt.Errorf("error creating NBIRTH payload: %w", err)
-	}
-	data, err := proto.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("error serializing NBIRTH payload: %w", err)
-	}
-	token, err := c.cm.Publish(c.ctx, &paho.Publish{
-		Topic:   topic,
-		Payload: data,
-		QoS:     c.qos,
-	})
-	if err != nil {
-		return err
-	}
-	if token != nil && token.ReasonCode != 0 {
-		return fmt.Errorf("failed to publish NBIRTH, reason code: %d", token.ReasonCode)
 	}
 
 	return nil
@@ -477,6 +476,7 @@ func (c *SparkplugClient) HandleDeviceBirth(groupID, nodeID, deviceID string) er
 		if err := c.nodeRepository.Save(node); err != nil {
 			return err
 		}
+		log.Printf("Device %s has been successfully registered.", deviceID)
 	}
 
 	device, err := c.deviceRepository.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
@@ -488,35 +488,16 @@ func (c *SparkplugClient) HandleDeviceBirth(groupID, nodeID, deviceID string) er
 	if err := c.deviceRepository.Save(device); err != nil {
 		return err
 	}
+	log.Printf("Device %s has come online in node %s of group %s", deviceID, nodeID, groupID)
 
 	node.AddDevice(device.ID)
 	if err := c.nodeRepository.Save(node); err != nil {
 		return err
 	}
+	log.Printf("Node %s has been updated with device %s", nodeID, deviceID)
 
 	if err := c.metricsPublisher.PublishDeviceUpdate(device); err != nil {
 		return err
-	}
-
-	topic := fmt.Sprintf("%s/%s/%s/%s/%s", TopicPrefix, groupID, DBIRTH, c.edgeNodeID, deviceID)
-	payload, err := protobuf.CreateSparkplugPayload(nil)
-	if err != nil {
-		return fmt.Errorf("error creating DBIRTH payload: %w", err)
-	}
-	data, err := proto.Marshal(payload)
-	if err != nil {
-		return fmt.Errorf("error serializing DBIRTH payload: %w", err)
-	}
-	token, err := c.cm.Publish(c.ctx, &paho.Publish{
-		Topic:   topic,
-		Payload: data,
-		QoS:     c.qos,
-	})
-	if err != nil {
-		return err
-	}
-	if token != nil && token.ReasonCode != 0 {
-		return fmt.Errorf("failed to publish DBIRTH, reason code: %d", token.ReasonCode)
 	}
 
 	return nil
@@ -563,7 +544,7 @@ func (c *SparkplugClient) HandleMetricUpdate(groupID, nodeID, deviceID, name str
 }
 
 // processMetrics processes metrics from a DDATA message
-func (c *SparkplugClient) processMetrics(groupID, nodeID, deviceID string, metrics []MetricPayload) {
+func (c *SparkplugClient) processMetrics(groupID, nodeID, deviceID string, metrics []ports.MetricPayload) {
 	for _, metricPayload := range metrics {
 		dataType := mapDataType(metricPayload.DataType)
 		err := c.HandleMetricUpdate(
@@ -718,7 +699,103 @@ func (c *SparkplugClient) SendDeviceCommand(groupID, nodeID, deviceID string, me
 	}
 
 	log.Printf("Sent command to device %s/%s/%s with %d metrics using protobuf", groupID, nodeID, deviceID, len(metrics))
-	log.Printf("Sent command to device %s/%s/%s with %d metrics using protobuf", groupID, nodeID, deviceID, len(metrics))
 	c.metricsPublisher.PublishCommandResult(true, fmt.Sprintf("Command sent successfully to device %s/%s/%s", groupID, nodeID, deviceID))
+	return nil
+}
+
+// SendDeviceRebirthCommand sends a rebirth command to a device using the connection manager
+func (c *SparkplugClient) SendDeviceRebirthCommand(groupID, nodeID, deviceID string) error {
+	if c.cm == nil {
+		return fmt.Errorf("MQTT client is not connected")
+	}
+
+	_, err := c.deviceRepository.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
+	if err != nil {
+		return fmt.Errorf("device not found: %w", err)
+	}
+
+	topic := fmt.Sprintf("%s/%s/%s/%s/%s", TopicPrefix, groupID, DCMD, nodeID, deviceID)
+
+	metrics := []ports.MetricPayload{
+		{
+			Name:      "Device Control/Rebirth",
+			DataType:  "Boolean",
+			Value:     true,
+			Timestamp: time.Now().UnixMilli(),
+		},
+	}
+
+	payload, err := protobuf.CreateSparkplugPayload(metrics)
+	if err != nil {
+		return fmt.Errorf("error creating DBIRTH payload: %w", err)
+	}
+	payloadBytes, err := proto.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("error serializing DBIRTH payload: %w", err)
+	}
+	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
+	defer pubCancel()
+	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
+		Topic:   topic,
+		Payload: payloadBytes,
+		QoS:     c.qos,
+	})
+
+	if err != nil {
+		c.metricsPublisher.PublishCommandResult(false, fmt.Sprintf("Failed to send rebirth command to device %s/%s/%s: %v", groupID, nodeID, deviceID, err))
+	} else if pr != nil && pr.ReasonCode != 0 && pr.ReasonCode != 16 {
+		msg := fmt.Sprintf("Failed to send rebirth command to device %s/%s/%s, reason code: %d", groupID, nodeID, deviceID, pr.ReasonCode)
+		c.metricsPublisher.PublishCommandResult(false, msg)
+		return errors.New(msg)
+	}
+
+	log.Printf("Sent rebirth command to device %s/%s/%s using protobuf", groupID, nodeID, deviceID)
+	c.metricsPublisher.PublishCommandResult(true, fmt.Sprintf("Rebirth command sent successfully to device %s/%s/%s", groupID, nodeID, deviceID))
+	return nil
+}
+
+// SendNodeRebirthCommand sends a rebirth command to a node using the connection manager
+func (c *SparkplugClient) SendNodeRebirthCommand(groupID, nodeID string) error {
+	if c.cm == nil {
+		return fmt.Errorf("MQTT client is not connected")
+	}
+
+	topic := fmt.Sprintf("%s/%s/%s/%s", TopicPrefix, groupID, NCMD, nodeID)
+
+	metrics := []ports.MetricPayload{
+		{
+			Name:      "Node Control/Rebirth",
+			DataType:  "Boolean",
+			Value:     true,
+			Timestamp: time.Now().UnixMilli(),
+		},
+	}
+
+	payload, err := protobuf.CreateSparkplugPayload(metrics)
+	if err != nil {
+		return fmt.Errorf("error creating NBIRTH payload: %w", err)
+	}
+	payloadBytes, err := proto.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("error serializing NBIRTH payload: %w", err)
+	}
+	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
+	defer pubCancel()
+	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
+		Topic:   topic,
+		Payload: payloadBytes,
+		QoS:     c.qos,
+	})
+
+	if err != nil {
+		c.metricsPublisher.PublishCommandResult(false, fmt.Sprintf("Failed to send rebirth command to node %s/%s: %v", groupID, nodeID, err))
+	} else if pr != nil && pr.ReasonCode != 0 && pr.ReasonCode != 16 {
+		msg := fmt.Sprintf("Failed to send rebirth command to node %s/%s, reason code: %d", groupID, nodeID, pr.ReasonCode)
+		c.metricsPublisher.PublishCommandResult(false, msg)
+		return errors.New(msg)
+	}
+
+	log.Printf("Sent rebirth command to node %s/%s using protobuf", groupID, nodeID)
+	c.metricsPublisher.PublishCommandResult(true, fmt.Sprintf("Rebirth command sent successfully to node %s/%s", groupID, nodeID))
 	return nil
 }

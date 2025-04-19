@@ -6,9 +6,10 @@ import (
 
 // MetricPayload represents a metric in the MQTT payload
 type MetricPayload struct {
-	Name     string `json:"name"`
-	DataType string `json:"dataType"`
-	Value    any    `json:"value"`
+	Name      string `json:"name"`
+	DataType  string `json:"dataType"`
+	Value     any    `json:"value"`
+	Timestamp int64  `json:"timestamp"`
 }
 
 // SparkplugService defines the interface for Sparkplug operations
@@ -22,6 +23,8 @@ type SparkplugService interface {
 	HandleMetricUpdate(groupID, nodeID, deviceID, name string, dataType domain.MetricDataType, value any) error
 	SendNodeCommand(groupID, nodeID string, metrics []MetricPayload) error
 	SendDeviceCommand(groupID, nodeID, deviceID string, metrics []MetricPayload) error
+	SendDeviceRebirthCommand(groupID, nodeID, deviceID string) error
+	SendNodeRebirthCommand(groupID, nodeID string) error
 }
 
 // MetricsPublisher defines the interface for publishing metrics to subscribers

@@ -41,6 +41,17 @@ func (m *mockAppService) GetMetricByID(id string) (*domain.Metric, error) { retu
 func (m *mockAppService) GetMetricsByDeviceID(deviceID string) ([]*domain.Metric, error) {
 	return nil, nil
 }
+func (m *mockAppService) GetMetricsByNodeID(nodeID string) ([]*domain.Metric, error) {
+	return nil, nil
+}
+func (m *mockAppService) AddNode(groupID, nodeID string) (*domain.Node, error) {
+	args := m.Called(groupID, nodeID)
+	return args.Get(0).(*domain.Node), args.Error(1)
+}
+func (m *mockAppService) AddDevice(groupID, nodeID, deviceID string) (*domain.Device, error) {
+	args := m.Called(groupID, nodeID, deviceID)
+	return args.Get(0).(*domain.Device), args.Error(1)
+}
 
 func TestGetNodes(t *testing.T) {
 	gin.SetMode(gin.TestMode)
@@ -87,4 +98,40 @@ func TestSendNodeCommand_Success(t *testing.T) {
 	r.ServeHTTP(w, req)
 	assert.Equal(t, 200, w.Code)
 	mockSvc.AssertCalled(t, "SendNodeCommand", "g1", "n1", mock.Anything)
+}
+
+func TestCreateNode_Success(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mockSvc := new(mockAppService)
+	h := NewHandler(mockSvc)
+	r := gin.Default()
+	h.SetupRoutes(r)
+
+	mockSvc.On("AddNode", "g1", "n1").Return(&domain.Node{}, nil)
+	body := `{"group_id":"g1","node_id":"n1"}`
+	req, _ := http.NewRequest("POST", "/api/nodes", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+	mockSvc.AssertCalled(t, "AddNode", "g1", "n1")
+}
+
+func TestCreateDevice_Success(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	mockSvc := new(mockAppService)
+	h := NewHandler(mockSvc)
+	r := gin.Default()
+	h.SetupRoutes(r)
+
+	mockSvc.On("AddDevice", "g1", "n1", "d1").Return(&domain.Device{}, nil)
+	body := `{"group_id":"g1","node_id":"n1","device_id":"d1"}`
+	req, _ := http.NewRequest("POST", "/api/devices", strings.NewReader(body))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	r.ServeHTTP(w, req)
+
+	assert.Equal(t, http.StatusCreated, w.Code)
+	mockSvc.AssertCalled(t, "AddDevice", "g1", "n1", "d1")
 }
