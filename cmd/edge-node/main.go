@@ -25,7 +25,8 @@ func main() {
 	username := flag.String("username", "", "MQTT username")
 	password := flag.String("password", "", "MQTT password")
 	groupID := flag.String("group", "edge-nodes", "Sparkplug Group ID")
-	nodeID := flag.String("node", "edge-node-1", "Sparkplug Node ID")
+	nodeID := flag.String("node", "edge-node-1", "Sparkplug Edge Node ID")
+	modbusConfig := flag.String("modbus-config", "", "Ruta al archivo de configuración de registros Modbus (TOML)")
 
 	flag.Parse()
 
@@ -56,56 +57,72 @@ func main() {
 	)
 
 	// Configurar cliente Modbus TCP
-	modClient, err := modbus.NewModbusTCPClient("127.0.0.1:502")
+	mbClient, err := modbus.NewModbusTCPClient("127.0.0.1:5020")
 	if err != nil {
 		log.Fatalf("Error creando cliente Modbus TCP: %v", err)
 	}
-	// Definir registros para el medidor de energía
-	meterRegs := []modbus.RegisterConfig{
-		{Name: "Voltage", Address: 0, Quantity: 1, Type: "holding", DataType: "uint16", Scale: 0.1, Offset: 0, Unit: "V", Writable: false, ByteOrder: "big-endian"},
-		{Name: "Current", Address: 1, Quantity: 1, Type: "holding", DataType: "uint16", Scale: 0.01, Offset: 0, Unit: "A", Writable: false, ByteOrder: "big-endian"},
-	}
-	meterCfg := modbus.ModbusDeviceConfig{
-		ID: "meter-1", Name: "EnergyMeter1", Type: modbus.DeviceTypeMeter,
-		SlaveID: 1, PollInterval: 5 * time.Second, Registers: meterRegs,
-	}
-	// Registrar medidor
-	if err := modClient.AddDevice(meterCfg); err != nil {
-		log.Fatalf("Error agregando medidor Modbus: %v", err)
-	}
-	// Handler para publicar datos de medidor
-	modClient.RegisterDeviceHandler(meterCfg.ID, func(deviceID string, metrics []ports.MetricPayload) error {
-		return edgeNodeService.PublishDeviceData(deviceID, metrics)
-	})
-	// Registrar handler de comandos (en caso de puntos de control)
-	modClient.RegisterCommandHandler(meterCfg.ID, func(deviceID, command string, value interface{}) error {
-		return modClient.ExecuteCommand(deviceID, command, value)
-	})
 
-	// Definir registros para el recloser
-	recloserRegs := []modbus.RegisterConfig{
-		{Name: "Status", Address: 0, Quantity: 1, Type: "coil", DataType: "bool", Writable: false},
-		{Name: "Control", Address: 1, Quantity: 1, Type: "coil", DataType: "bool", Writable: true},
+	// Cargar configuración de registros Modbus desde archivo TOML
+	configPath := *modbusConfig
+	if configPath == "" {
+		configPath = modbus.ConfigFileName() // Usar la función para encontrar el archivo en ubicaciones predeterminadas
 	}
-	recloserCfg := modbus.ModbusDeviceConfig{
-		ID: "recloser-1", Name: "Recloser1", Type: modbus.DeviceTypeRecloser,
-		SlaveID: 2, PollInterval: 5 * time.Second, Registers: recloserRegs,
+
+	log.Printf("Cargando configuración Modbus desde %s", configPath)
+	if err := mbClient.LoadDevicesFromConfig(configPath); err != nil {
+		log.Printf("Error cargando configuración Modbus: %v", err)
+		log.Println("Se usará configuración de dispositivos hardcodeada")
+
+		// Configuración manual de dispositivos fallback (como estaba antes)
+		meterRegs := []modbus.RegisterConfig{
+			{Name: "Voltage", Address: 40000, Quantity: 1, Type: "holding", DataType: "uint16", Scale: 0.1, Offset: 0, Unit: "V", Writable: false, ByteOrder: "big-endian"},
+			{Name: "Current", Address: 40001, Quantity: 1, Type: "holding", DataType: "uint16", Scale: 0.01, Offset: 0, Unit: "A", Writable: false, ByteOrder: "big-endian"},
+		}
+		meterCfg := modbus.ModbusDeviceConfig{
+			ID: "meter-1", Name: "EnergyMeter1", Type: modbus.DeviceTypeMeter,
+			SlaveID: 1, PollInterval: 5 * time.Second, Registers: meterRegs,
+		}
+
+		if err := mbClient.AddDevice(meterCfg); err != nil {
+			log.Fatalf("Error agregando medidor Modbus: %v", err)
+		}
+
+		recloserRegs := []modbus.RegisterConfig{
+			{Name: "Status", Address: 0, Quantity: 1, Type: "coil", DataType: "bool", Writable: false},
+			{Name: "Control", Address: 1, Quantity: 1, Type: "coil", DataType: "bool", Writable: true},
+		}
+		recloserCfg := modbus.ModbusDeviceConfig{
+			ID: "recloser-1", Name: "Recloser1", Type: modbus.DeviceTypeRecloser,
+			SlaveID: 2, PollInterval: 5 * time.Second, Registers: recloserRegs,
+		}
+
+		if err := mbClient.AddDevice(recloserCfg); err != nil {
+			log.Fatalf("Error agregando recloser Modbus: %v", err)
+		}
 	}
-	// Registrar recloser
-	if err := modClient.AddDevice(recloserCfg); err != nil {
-		log.Fatalf("Error agregando recloser Modbus: %v", err)
+
+	// Registrar handlers para todos los dispositivos Modbus
+	log.Println("Registrando handlers para todos los dispositivos Modbus")
+	for id, device := range mbClient.GetAllDevices() {
+		// Handler para publicar datos de dispositivo
+		deviceID := id // Crear copia local para la clausura
+		deviceName := device.Name
+
+		log.Printf("Registrando handler para dispositivo %s (%s)", deviceID, deviceName)
+
+		mbClient.RegisterDeviceHandler(deviceID, func(devID string, metrics []ports.MetricPayload) error {
+			return edgeNodeService.PublishDeviceData(devID, metrics)
+		})
+
+		// Handler de comandos para dispositivo
+		mbClient.RegisterCommandHandler(deviceID, func(devID, command string, value interface{}) error {
+			return mbClient.ExecuteCommand(devID, command, value)
+		})
 	}
-	// Handler para publicar datos de recloser
-	modClient.RegisterDeviceHandler(recloserCfg.ID, func(deviceID string, metrics []ports.MetricPayload) error {
-		return edgeNodeService.PublishDeviceData(deviceID, metrics)
-	})
-	// Handler de comandos para recloser
-	modClient.RegisterCommandHandler(recloserCfg.ID, func(deviceID, command string, value interface{}) error {
-		return modClient.ExecuteCommand(deviceID, command, value)
-	})
 
 	// Iniciar polling de Modbus
-	modClient.StartPolling()
+	log.Println("Iniciando polling de dispositivos Modbus")
+	mbClient.StartPolling()
 
 	// Definir un dispositivo de ejemplo
 	deviceID := "device-1"
