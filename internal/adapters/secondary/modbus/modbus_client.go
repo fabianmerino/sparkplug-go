@@ -54,9 +54,9 @@ type ModbusClient struct {
 	tcpClient       modbus.Client
 	rtuClient       modbus.Client
 	devices         map[string]*ModbusDeviceConfig
-	deviceValues    map[string]map[string]interface{}
+	deviceValues    map[string]map[string]any
 	deviceHandlers  map[string]func(deviceID string, metrics []ports.MetricPayload) error
-	commandHandlers map[string]func(deviceID string, command string, value interface{}) error
+	commandHandlers map[string]func(deviceID string, command string, value any) error
 	ctx             context.Context
 	cancel          context.CancelFunc
 	mu              sync.RWMutex
@@ -78,12 +78,12 @@ func NewModbusTCPClient(address string) (*ModbusClient, error) {
 		tcpHandler:      handler,
 		tcpClient:       client,
 		devices:         make(map[string]*ModbusDeviceConfig),
-		deviceValues:    make(map[string]map[string]interface{}),
+		deviceValues:    make(map[string]map[string]any),
 		deviceHandlers:  make(map[string]func(string, []ports.MetricPayload) error),
-		commandHandlers: make(map[string]func(string, string, interface{}) error),
+		commandHandlers: make(map[string]func(string, string, any) error),
 		ctx:             ctx,
 		cancel:          cancel,
-		isConnected:     true,
+		isConnected:     false,
 		connectionType:  "tcp",
 	}, nil
 }
@@ -106,12 +106,12 @@ func NewModbusRTUClient(port string, baudRate int, dataBits int, parity string, 
 		rtuHandler:      handler,
 		rtuClient:       client,
 		devices:         make(map[string]*ModbusDeviceConfig),
-		deviceValues:    make(map[string]map[string]interface{}),
+		deviceValues:    make(map[string]map[string]any),
 		deviceHandlers:  make(map[string]func(string, []ports.MetricPayload) error),
-		commandHandlers: make(map[string]func(string, string, interface{}) error),
+		commandHandlers: make(map[string]func(string, string, any) error),
 		ctx:             ctx,
 		cancel:          cancel,
-		isConnected:     true,
+		isConnected:     false,
 		connectionType:  "rtu",
 	}, nil
 }
@@ -132,7 +132,7 @@ func (c *ModbusClient) AddDevice(config ModbusDeviceConfig) error {
 	}
 
 	c.devices[config.ID] = &config
-	c.deviceValues[config.ID] = make(map[string]interface{})
+	c.deviceValues[config.ID] = make(map[string]any)
 
 	return nil
 }
@@ -146,7 +146,7 @@ func (c *ModbusClient) RegisterDeviceHandler(deviceID string, handler func(devic
 }
 
 // RegisterCommandHandler registra un manejador para comandos específicos de dispositivos
-func (c *ModbusClient) RegisterCommandHandler(deviceID string, handler func(deviceID string, command string, value interface{}) error) {
+func (c *ModbusClient) RegisterCommandHandler(deviceID string, handler func(deviceID string, command string, value any) error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
@@ -215,7 +215,7 @@ func (c *ModbusClient) readDeviceRegisters(deviceID string) ([]ports.MetricPaylo
 	var metrics []ports.MetricPayload
 
 	for _, reg := range device.Registers {
-		var value interface{}
+		var value any
 		var err error
 
 		switch reg.Type {
@@ -323,7 +323,7 @@ func (c *ModbusClient) readDeviceRegisters(deviceID string) ([]ports.MetricPaylo
 		}
 
 		metrics = append(metrics, ports.MetricPayload{
-			Name:      fmt.Sprintf("%s/%s", device.Type, reg.Name),
+			Name:      reg.Name,
 			DataType:  metricDataType,
 			Value:     value,
 			Timestamp: time.Now().UnixMilli(),
@@ -334,7 +334,7 @@ func (c *ModbusClient) readDeviceRegisters(deviceID string) ([]ports.MetricPaylo
 }
 
 // parseRegisterValue convierte los bytes leídos en un valor según el tipo de datos
-func (c *ModbusClient) parseRegisterValue(data []byte, reg RegisterConfig) interface{} {
+func (c *ModbusClient) parseRegisterValue(data []byte, reg RegisterConfig) any {
 	if len(data) == 0 {
 		return nil
 	}
@@ -371,7 +371,7 @@ func (c *ModbusClient) parseRegisterValue(data []byte, reg RegisterConfig) inter
 			if isBigEndian {
 				return uint32(data[0])<<24 | uint32(data[1])<<16 | uint32(data[2])<<8 | uint32(data[3])
 			}
-			return uint32(data[3])<<24 | uint32(data[2])<<16 | uint32(data[1])<<8 | uint32(data[0])
+			return uint32(uint32(data[3])<<24 | uint32(data[2])<<16 | uint32(data[1])<<8 | uint32(data[0]))
 		}
 
 	case "float32":
@@ -449,7 +449,7 @@ func (c *ModbusClient) WriteRegister(deviceID string, address uint16, value uint
 }
 
 // ExecuteCommand ejecuta un comando en un dispositivo
-func (c *ModbusClient) ExecuteCommand(deviceID string, command string, value interface{}) error {
+func (c *ModbusClient) ExecuteCommand(deviceID string, command string, value any) error {
 	c.mu.RLock()
 	device, exists := c.devices[deviceID]
 	handler, handlerExists := c.commandHandlers[deviceID]
@@ -504,7 +504,7 @@ func (c *ModbusClient) ExecuteCommand(deviceID string, command string, value int
 }
 
 // GetDeviceValue obtiene el valor actual de una métrica específica
-func (c *ModbusClient) GetDeviceValue(deviceID, metricName string) (interface{}, error) {
+func (c *ModbusClient) GetDeviceValue(deviceID, metricName string) (any, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
 
@@ -522,19 +522,27 @@ func (c *ModbusClient) GetDeviceValue(deviceID, metricName string) (interface{},
 }
 
 // Connect establece o restablece la conexión TCP
-func (c *ModbusClient) Connect(address string) error {
+func (c *ModbusClient) Connect() error {
+	var err error
 	if c.connectionType != "tcp" {
-		return fmt.Errorf("conexión no es TCP")
+		err = c.rtuHandler.Connect()
+	} else {
+		err = c.tcpHandler.Connect()
 	}
-	return c.tcpHandler.Connect()
+	c.isConnected = err == nil
+	return err
 }
 
 // Disconnect cierra la conexión subyacente
 func (c *ModbusClient) Disconnect() error {
+	c.isConnected = false
+	var err error
 	if c.connectionType == "tcp" {
-		return c.tcpHandler.Close()
+		err = c.tcpHandler.Close()
+	} else {
+		err = c.rtuHandler.Close()
 	}
-	return c.rtuHandler.Close()
+	return err
 }
 
 // ReadHoldingRegisters lee registros holding y devuelve un slice de uint16
@@ -574,4 +582,45 @@ func (c *ModbusClient) WriteSingleCoil(slaveID byte, address uint16, value bool)
 	}
 	_, err := clientInst.WriteSingleCoil(address, v)
 	return err
+}
+
+// LoadDevicesFromConfig carga los dispositivos desde el archivo de configuración TOML
+func (c *ModbusClient) LoadDevicesFromConfig(configPath string) error {
+	log.Printf("Cargando configuración de registros Modbus desde %s", configPath)
+	config, err := LoadModbusRegisterConfig(configPath)
+	if err != nil {
+		return fmt.Errorf("error cargando configuración Modbus: %w", err)
+	}
+
+	devices, err := config.ConvertToModbusDeviceConfig()
+	if err != nil {
+		return fmt.Errorf("error convirtiendo configuración Modbus: %w", err)
+	}
+
+	log.Printf("Se encontraron %d dispositivos en la configuración", len(devices))
+
+	for _, device := range devices {
+		log.Printf("Registrando dispositivo Modbus: %s (%s)", device.ID, device.Name)
+		if err := c.AddDevice(device); err != nil {
+			log.Printf("Error registrando dispositivo %s: %v", device.ID, err)
+			continue
+		}
+		log.Printf("Dispositivo %s registrado correctamente con %d registros", device.ID, len(device.Registers))
+	}
+
+	return nil
+}
+
+// GetAllDevices devuelve un mapa con todos los dispositivos configurados en el cliente
+func (c *ModbusClient) GetAllDevices() map[string]*ModbusDeviceConfig {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+
+	// Crear una copia del mapa para evitar problemas de concurrencia
+	devicesCopy := make(map[string]*ModbusDeviceConfig, len(c.devices))
+	for id, device := range c.devices {
+		devicesCopy[id] = device
+	}
+
+	return devicesCopy
 }
