@@ -226,7 +226,7 @@ func (c *EdgeNodeClient) PublishNodeBirth() error {
 	// Reutilizamos el mismo valor que usamos para el will message
 	metrics = append(metrics, ports.MetricPayload{
 		Name:      "bdSeq",
-		DataType:  "UInt64",
+		DataType:  string(domain.MetricDataTypeUInt64),
 		Value:     atomic.LoadUint64(&c.bdSeq),
 		Timestamp: time.Now().UnixMilli(),
 	})

@@ -101,10 +101,22 @@ func convertMetricToProto(mp ports.MetricPayload) (*Payload_Metric, error) {
 // getProtobufDataType returns the generated DataType for a string
 func getProtobufDataType(dt string) (DataType, error) {
 	switch dt {
+	case string(domain.MetricDataTypeInt8):
+		return DataType_Int8, nil
+	case string(domain.MetricDataTypeUInt8):
+		return DataType_UInt8, nil
+	case string(domain.MetricDataTypeInt16):
+		return DataType_Int16, nil
+	case string(domain.MetricDataTypeUInt16):
+		return DataType_UInt16, nil
 	case string(domain.MetricDataTypeInt32):
 		return DataType_Int32, nil
 	case string(domain.MetricDataTypeUInt32):
 		return DataType_UInt32, nil
+	case string(domain.MetricDataTypeInt64):
+		return DataType_Int64, nil
+	case string(domain.MetricDataTypeUInt64):
+		return DataType_UInt64, nil
 	case string(domain.MetricDataTypeFloat):
 		return DataType_Float, nil
 	case string(domain.MetricDataTypeDouble):
