@@ -2,6 +2,7 @@
     "cSpell.words": [
         "autopaho",
         "bbolt",
+        "bytedance",
         "Connack",
         "dcmd",
         "dtos",
@@ -13,5 +14,22 @@
         "protobuf",
         "upgrader",
         "uuid"
-    ]
+    ],
+    "github.copilot.chat.codeGeneration.instructions": [
+        {
+            "text": "Use english for comments."
+        },
+        {
+            "text": "Use camelCase for variable names."
+        },
+        {
+            "text": "Use PascalCase for struct names."
+        },
+        {
+            "text": "Use snake_case for JSON keys."
+        },
+        {
+            "text": "Ensure all dependencies are updated."
+        }
+    ],
 }
