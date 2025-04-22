@@ -2,10 +2,8 @@ package modbus
 
 import (
 	"fmt"
-	"io/ioutil"
 	"log"
-	"path/filepath"
-	"strconv"
+	"os"
 	"strings"
 	"time"
 
@@ -47,7 +45,7 @@ func LoadModbusRegisterConfig(configPath string) (*ModbusRegisterConfig, error) 
 	var config ModbusRegisterConfig
 
 	// Leer archivo de configuración
-	data, err := ioutil.ReadFile(configPath)
+	data, err := os.ReadFile(configPath)
 	if err != nil {
 		return nil, fmt.Errorf("error leyendo archivo de configuración: %w", err)
 	}
@@ -76,8 +74,7 @@ func (c *ModbusRegisterConfig) ConvertToModbusDeviceConfig() ([]ModbusDeviceConf
 		// Parsear intervalo de polling
 		pollInterval, err := time.ParseDuration(deviceCfg.PollInterval)
 		if err != nil {
-			return nil, fmt.Errorf("error parseando intervalo de polling '%s' para dispositivo %s: %w",
-				deviceCfg.PollInterval, deviceCfg.ID, err)
+			return nil, fmt.Errorf("error parseando intervalo de polling '%s' para dispositivo %s: %w", deviceCfg.PollInterval, deviceCfg.ID, err)
 		}
 
 		// Convertir registros
@@ -217,7 +214,7 @@ func ConfigFileName() string {
 	}
 
 	for _, path := range paths {
-		if _, err := ioutil.ReadFile(path); err == nil {
+		if _, err := os.ReadFile(path); err == nil {
 			return path
 		}
 	}
