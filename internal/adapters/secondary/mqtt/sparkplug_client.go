@@ -13,9 +13,9 @@ import (
 
 	"github.com/eclipse/paho.golang/autopaho"
 	"github.com/eclipse/paho.golang/paho"
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/mqtt/protobuf"
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/internal/shared/mqtt/protobuf"
 	"google.golang.org/protobuf/proto"
 )
 

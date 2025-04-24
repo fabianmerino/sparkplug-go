@@ -57,7 +57,7 @@ La aplicación utiliza arquitectura hexagonal (puertos y adaptadores) para separ
 
 1. Clonar el repositorio:
 ```bash
-git clone https://github.com/fabianmerino/sparkplug-host-app.git
+git clone https://github.com/fabianmerino/sparkplug-go.git
 cd sparkplug-host-app
 ```
 

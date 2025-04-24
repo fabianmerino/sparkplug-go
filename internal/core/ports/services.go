@@ -1,7 +1,7 @@
 package ports
 
 import (
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
 )
 
 // MetricPayload represents a metric in the MQTT payload

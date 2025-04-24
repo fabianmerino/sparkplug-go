@@ -3,8 +3,8 @@ package rest
 import (
 	"net/http"
 
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 	"github.com/gin-gonic/gin"
 )
 

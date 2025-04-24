@@ -9,7 +9,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 	"github.com/grid-x/modbus"
 )
 
