@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -24,7 +25,7 @@ const (
 type Device struct {
 	ID        string       `json:"id"`
 	GroupID   string       `json:"group_id"`
-	NodeID    string       `json:"node_id"` 
+	NodeID    string       `json:"node_id"`
 	DeviceID  string       `json:"device_id"`
 	Status    DeviceStatus `json:"status"`
 	Metrics   []string     `json:"metrics"`
@@ -58,10 +59,8 @@ func (d *Device) UpdateStatus(status DeviceStatus) {
 
 // AddMetric adds a metric to the device
 func (d *Device) AddMetric(metricID string) {
-	for _, id := range d.Metrics {
-		if id == metricID {
-			return
-		}
+	if slices.Contains(d.Metrics, metricID) {
+		return
 	}
 	d.Metrics = append(d.Metrics, metricID)
 }

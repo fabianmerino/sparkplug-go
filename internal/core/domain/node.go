@@ -15,7 +15,7 @@ const (
 
 	// NodeStatusOffline indicates the node is offline
 	NodeStatusOffline NodeStatus = "OFFLINE"
-	
+
 	// NodeStatusStale indicates the node hasn't been updated recently
 	NodeStatusStale NodeStatus = "STALE"
 )
