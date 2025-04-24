@@ -1,5 +1,5 @@
 // cSpell:disable
-module github.com/fabianmerino/sparkplug-host-app
+module github.com/fabianmerino/sparkplug-go
 
 go 1.23.0
 

@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/primary/rest"
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/primary/websocket"
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/mqtt"
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/storage"
-	"github.com/fabianmerino/sparkplug-host-app/internal/config"
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/services"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/websocket"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/mqtt"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
+	"github.com/fabianmerino/sparkplug-go/internal/application"
+	"github.com/fabianmerino/sparkplug-go/internal/config"
 	"github.com/gin-gonic/gin"
 )
 
@@ -57,7 +57,7 @@ func main() {
 	}
 
 	// Create ApplicationService
-	appService := services.NewApplicationService(
+	appService := application.NewApplicationService(
 		nodeRepo,
 		deviceRepo,
 		metricRepo,

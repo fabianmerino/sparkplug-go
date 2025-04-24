@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/modbus"
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/mqtt"
-	"github.com/fabianmerino/sparkplug-host-app/internal/adapters/secondary/repository"
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/ports"
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/services"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/modbus"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/mqtt"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/repository"
+	"github.com/fabianmerino/sparkplug-go/internal/application"
+	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 )
 
 func main() {
@@ -49,7 +49,7 @@ func main() {
 	}
 
 	// Crear servicio Edge Node
-	edgeNodeService := services.NewEdgeNodeService(
+	edgeNodeService := application.NewEdgeNodeService(
 		edgeNodeClient,
 		nodeRepo,
 		deviceRepo,

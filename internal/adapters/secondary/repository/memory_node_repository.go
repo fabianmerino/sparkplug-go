@@ -4,7 +4,7 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/fabianmerino/sparkplug-host-app/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
 )
 
 // MemoryNodeRepository implements the NodeRepository interface using an in-memory map
