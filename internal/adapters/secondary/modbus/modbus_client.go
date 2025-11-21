@@ -6,8 +6,14 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net"
+	"net/url"
+	"path/filepath"
+	"strings"
 	"sync"
 	"time"
+
+	"maps"
 
 	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 	"github.com/grid-x/modbus"
@@ -49,10 +55,6 @@ type RegisterConfig struct {
 
 // ModbusClient implementa la comunicación con dispositivos Modbus
 type ModbusClient struct {
-	tcpHandler      *modbus.TCPClientHandler
-	rtuHandler      *modbus.RTUClientHandler
-	tcpClient       modbus.Client
-	rtuClient       modbus.Client
 	devices         map[string]*ModbusDeviceConfig
 	deviceValues    map[string]map[string]any
 	deviceHandlers  map[string]func(deviceID string, metrics []ports.MetricPayload) error
@@ -60,60 +62,132 @@ type ModbusClient struct {
 	ctx             context.Context
 	cancel          context.CancelFunc
 	mu              sync.RWMutex
-	isConnected     bool
-	connectionType  string // "tcp" or "rtu"
+	Name            string
+
+	// For unix-like operating systems use:
+	// 	- Controller = "file:///dev/ttyUSB0"
+	// For Windows operating systems use:
+	// 	- Controller = "COM3"
+	Controller string
+	BaudRate   int
+	DataBits   int
+	Parity     string
+	StopBits   int
+	Timeout    time.Duration
+	// Transmission mode for Modbus packets depending on the controller type.
+	//
+	// For Modbus over TCP you can choose between "TCP" , "RTUoverTCP" and "ASCIIoverTCP".
+	//
+	// For Serial controllers you can choose between "RTU" and "ASCII".
+	//
+	// By default this is set to "auto" selecting "TCP" for ModbusTCP connections
+	// and "RTU" for serial connections.
+	//
+	// transmission_mode = "auto"
+	TransmissionMode string
+
+	// Connection handling
+	client         modbus.Client
+	handler        modbus.ClientHandler
+	isConnected    bool
+	connectionType string // "tcp" or "rtu"
 }
 
-// NewModbusTCPClient crea un nuevo cliente Modbus TCP
-func NewModbusTCPClient(address string) (*ModbusClient, error) {
-	handler := modbus.NewTCPClientHandler(address)
-	handler.Timeout = 10 * time.Second
-	handler.SlaveID = 1 // default, override per request
-	if err := handler.Connect(); err != nil {
-		return nil, fmt.Errorf("error conectando al servidor Modbus TCP %s: %w", address, err)
-	}
-	client := modbus.NewClient(handler)
-	ctx, cancel := context.WithCancel(context.Background())
+func NewModbusClient() *ModbusClient {
 	return &ModbusClient{
-		tcpHandler:      handler,
-		tcpClient:       client,
-		devices:         make(map[string]*ModbusDeviceConfig),
-		deviceValues:    make(map[string]map[string]any),
-		deviceHandlers:  make(map[string]func(string, []ports.MetricPayload) error),
-		commandHandlers: make(map[string]func(string, string, any) error),
-		ctx:             ctx,
-		cancel:          cancel,
-		isConnected:     false,
-		connectionType:  "tcp",
-	}, nil
+		Controller:       "",
+		BaudRate:         9600,
+		DataBits:         8,
+		Parity:           "N",
+		StopBits:         1,
+		Timeout:          5 * time.Second,
+		TransmissionMode: "auto",
+		ctx:              context.Background(),
+		devices:          make(map[string]*ModbusDeviceConfig),
+		deviceValues:     make(map[string]map[string]any),
+		deviceHandlers:   make(map[string]func(deviceID string, metrics []ports.MetricPayload) error),
+		commandHandlers:  make(map[string]func(deviceID string, command string, value any) error),
+	}
 }
 
-// NewModbusRTUClient crea un nuevo cliente Modbus RTU
-func NewModbusRTUClient(port string, baudRate int, dataBits int, parity string, stopBits int) (*ModbusClient, error) {
-	handler := modbus.NewRTUClientHandler(port)
-	handler.BaudRate = baudRate
-	handler.DataBits = dataBits
-	handler.Parity = parity
-	handler.StopBits = stopBits
-	handler.Timeout = 5 * time.Second
-	handler.SlaveID = 1
-	if err := handler.Connect(); err != nil {
-		return nil, fmt.Errorf("error conectando al puerto serie %s: %w", port, err)
+func NewModbusTCPClient(controller string) (*ModbusClient, error) {
+	if controller == "" {
+		return nil, fmt.Errorf("controller is empty")
 	}
-	client := modbus.NewClient(handler)
-	ctx, cancel := context.WithCancel(context.Background())
-	return &ModbusClient{
-		rtuHandler:      handler,
-		rtuClient:       client,
-		devices:         make(map[string]*ModbusDeviceConfig),
-		deviceValues:    make(map[string]map[string]any),
-		deviceHandlers:  make(map[string]func(string, []ports.MetricPayload) error),
-		commandHandlers: make(map[string]func(string, string, any) error),
-		ctx:             ctx,
-		cancel:          cancel,
-		isConnected:     false,
-		connectionType:  "rtu",
-	}, nil
+	if !strings.HasPrefix(controller, "tcp://") {
+		return nil, fmt.Errorf("controller must start with 'tcp://'")
+	}
+
+	newModbusClient := NewModbusClient()
+	newModbusClient.Controller = controller
+	return newModbusClient, nil
+}
+
+// InitClient inicializa el cliente Modbus y establece la conexión
+func (m *ModbusClient) InitClient() error {
+	u, err := url.Parse(m.Controller)
+	if err != nil {
+		return fmt.Errorf("error parsing controller URL: %w", err)
+	}
+
+	switch u.Scheme {
+	case "tcp":
+		m.connectionType = "tcp"
+		host, port, err := net.SplitHostPort(u.Host)
+		if err != nil {
+			return fmt.Errorf("error splitting host and port: %w", err)
+		}
+		address := fmt.Sprintf("%s:%s", host, port)
+		switch m.TransmissionMode {
+		case "", "auto", "TCP":
+			handler := modbus.NewTCPClientHandler(address)
+			handler.Timeout = m.Timeout
+			m.handler = handler
+		case "RTUOverTCP":
+			handler := modbus.NewRTUOverTCPClientHandler(address)
+			handler.Timeout = 10 * time.Second
+			m.handler = handler
+		case "ASCIIOverTCP":
+			handler := modbus.NewASCIIOverTCPClientHandler(address)
+			handler.Timeout = 10 * time.Second
+			m.handler = handler
+		default:
+			return fmt.Errorf("invalid transmission mode: %q for %q on device %q", m.TransmissionMode, u.Scheme, m.Name)
+		}
+	case "", "file":
+		m.connectionType = "rtu"
+		path := filepath.Join(u.Host, u.Path)
+		if path == "" {
+			return fmt.Errorf("invalid path for RTU connection: %q", u.Path)
+		}
+		switch m.TransmissionMode {
+		case "", "auto", "RTU":
+			handler := modbus.NewRTUClientHandler(path)
+			handler.Timeout = m.Timeout
+			handler.BaudRate = m.BaudRate
+			handler.DataBits = m.DataBits
+			handler.Parity = m.Parity     // set parity from ModbusClient
+			handler.StopBits = m.StopBits // set stop bits from ModbusClient
+			m.handler = handler
+		case "ASCII":
+			handler := modbus.NewASCIIClientHandler(path)
+			handler.Timeout = m.Timeout
+			handler.BaudRate = m.BaudRate
+			handler.DataBits = m.DataBits
+			handler.Parity = m.Parity
+			handler.StopBits = m.StopBits
+			m.handler = handler
+		default:
+			return fmt.Errorf("invalid transmission mode: %q for RTU connection", m.TransmissionMode)
+		}
+	default:
+		return fmt.Errorf("unsupported connection type: %q", u.Scheme)
+	}
+
+	m.client = modbus.NewClient(m.handler)
+	m.isConnected = false
+
+	return nil
 }
 
 // Close cierra la conexión Modbus
@@ -202,15 +276,7 @@ func (c *ModbusClient) readDeviceRegisters(deviceID string) ([]ports.MetricPaylo
 		return nil, fmt.Errorf("dispositivo no encontrado: %s", deviceID)
 	}
 
-	// Seleccionar el cliente adecuado según el tipo de conexión
-	var client modbus.Client
-	if c.connectionType == "tcp" {
-		c.tcpHandler.SlaveID = device.SlaveID
-		client = c.tcpClient
-	} else {
-		c.rtuHandler.SlaveID = device.SlaveID
-		client = c.rtuClient
-	}
+	client := c.client
 
 	var metrics []ports.MetricPayload
 
@@ -221,7 +287,9 @@ func (c *ModbusClient) readDeviceRegisters(deviceID string) ([]ports.MetricPaylo
 		switch reg.Type {
 		case "coil":
 			var results []byte
-			results, err = client.ReadCoils(reg.Address, reg.Quantity)
+			ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+			defer cancel()
+			results, err = client.ReadCoils(ctx, reg.Address, reg.Quantity)
 			if err == nil {
 				if reg.Quantity == 1 {
 					value = results[0] == 1
@@ -238,7 +306,9 @@ func (c *ModbusClient) readDeviceRegisters(deviceID string) ([]ports.MetricPaylo
 
 		case "discrete":
 			var results []byte
-			results, err = client.ReadDiscreteInputs(reg.Address, reg.Quantity)
+			ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+			defer cancel()
+			results, err = client.ReadDiscreteInputs(ctx, reg.Address, reg.Quantity)
 			if err == nil {
 				if reg.Quantity == 1 {
 					value = results[0] == 1
@@ -255,14 +325,18 @@ func (c *ModbusClient) readDeviceRegisters(deviceID string) ([]ports.MetricPaylo
 
 		case "holding":
 			var results []byte
-			results, err = client.ReadHoldingRegisters(reg.Address, reg.Quantity)
+			ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+			defer cancel()
+			results, err = client.ReadHoldingRegisters(ctx, reg.Address, reg.Quantity)
 			if err == nil {
 				value = c.parseRegisterValue(results, reg)
 			}
 
 		case "input":
 			var results []byte
-			results, err = client.ReadInputRegisters(reg.Address, reg.Quantity)
+			ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+			defer cancel()
+			results, err = client.ReadInputRegisters(ctx, reg.Address, reg.Quantity)
 			if err == nil {
 				value = c.parseRegisterValue(results, reg)
 			}
@@ -398,21 +472,17 @@ func (c *ModbusClient) WriteCoil(deviceID string, address uint16, value bool) er
 	}
 
 	// Seleccionar el cliente adecuado según el tipo de conexión
-	var client modbus.Client
-	if c.connectionType == "tcp" {
-		c.tcpHandler.SlaveID = device.SlaveID
-		client = c.tcpClient
-	} else {
-		c.rtuHandler.SlaveID = device.SlaveID
-		client = c.rtuClient
-	}
+	client := c.client
+	c.handler.SetSlave(device.SlaveID)
 
 	var valueInt uint16
 	if value {
 		valueInt = 0xFF00
 	}
 
-	_, err := client.WriteSingleCoil(address, valueInt)
+	ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+	defer cancel()
+	_, err := client.WriteSingleCoil(ctx, address, valueInt)
 	if err != nil {
 		return fmt.Errorf("error escribiendo coil %d del dispositivo %s: %w", address, deviceID, err)
 	}
@@ -430,17 +500,12 @@ func (c *ModbusClient) WriteRegister(deviceID string, address uint16, value uint
 		return fmt.Errorf("dispositivo no encontrado: %s", deviceID)
 	}
 
-	// Seleccionar el cliente adecuado según el tipo de conexión
-	var client modbus.Client
-	if c.connectionType == "tcp" {
-		c.tcpHandler.SlaveID = device.SlaveID
-		client = c.tcpClient
-	} else {
-		c.rtuHandler.SlaveID = device.SlaveID
-		client = c.rtuClient
-	}
+	client := c.client
+	c.handler.SetSlave(device.SlaveID)
 
-	_, err := client.WriteSingleRegister(address, value)
+	ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+	defer cancel()
+	_, err := client.WriteSingleRegister(ctx, address, value)
 	if err != nil {
 		return fmt.Errorf("error escribiendo registro %d del dispositivo %s: %w", address, deviceID, err)
 	}
@@ -521,14 +586,9 @@ func (c *ModbusClient) GetDeviceValue(deviceID, metricName string) (any, error) 
 	return value, nil
 }
 
-// Connect establece o restablece la conexión TCP
+// Connect establece o restablece la conexión con el dispositivo Modbus
 func (c *ModbusClient) Connect() error {
-	var err error
-	if c.connectionType != "tcp" {
-		err = c.rtuHandler.Connect()
-	} else {
-		err = c.tcpHandler.Connect()
-	}
+	err := c.handler.Connect(c.ctx)
 	c.isConnected = err == nil
 	return err
 }
@@ -536,28 +596,19 @@ func (c *ModbusClient) Connect() error {
 // Disconnect cierra la conexión subyacente
 func (c *ModbusClient) Disconnect() error {
 	c.isConnected = false
-	var err error
-	if c.connectionType == "tcp" {
-		err = c.tcpHandler.Close()
-	} else {
-		err = c.rtuHandler.Close()
-	}
+	err := c.handler.Close()
 	return err
 }
 
 // ReadHoldingRegisters lee registros holding y devuelve un slice de uint16
 func (c *ModbusClient) ReadHoldingRegisters(slaveID byte, address, quantity uint16) ([]uint16, error) {
-	var clientInst modbus.Client
-	if c.connectionType == "tcp" {
-		c.tcpHandler.SlaveID = slaveID
-		clientInst = c.tcpClient
-	} else {
-		c.rtuHandler.SlaveID = slaveID
-		clientInst = c.rtuClient
-	}
-	bytes, err := clientInst.ReadHoldingRegisters(address, quantity)
+	clientInst := c.client
+	c.handler.SetSlave(slaveID)
+	ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+	defer cancel()
+	bytes, err := clientInst.ReadHoldingRegisters(ctx, address, quantity)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("error leyendo registros holding %d del esclavo %d: %w", address, slaveID, err)
 	}
 	results := make([]uint16, quantity)
 	for i := 0; i < int(quantity); i++ {
@@ -568,20 +619,19 @@ func (c *ModbusClient) ReadHoldingRegisters(slaveID byte, address, quantity uint
 
 // WriteSingleCoil escribe en un único coil usando el slaveID
 func (c *ModbusClient) WriteSingleCoil(slaveID byte, address uint16, value bool) error {
-	var clientInst modbus.Client
-	if c.connectionType == "tcp" {
-		c.tcpHandler.SlaveID = slaveID
-		clientInst = c.tcpClient
-	} else {
-		c.rtuHandler.SlaveID = slaveID
-		clientInst = c.rtuClient
-	}
-	var v uint16
+	clientInst := c.client
+	c.handler.SetSlave(slaveID)
+	v := uint16(0) // Initialize v with its zero value
 	if value {
 		v = 0xFF00
 	}
-	_, err := clientInst.WriteSingleCoil(address, v)
-	return err
+	ctx, cancel := context.WithTimeout(c.ctx, c.Timeout)
+	defer cancel()
+	_, err := clientInst.WriteSingleCoil(ctx, address, v)
+	if err != nil {
+		return fmt.Errorf("error escribiendo coil %d del esclavo %d: %w", address, slaveID, err)
+	}
+	return nil
 }
 
 // LoadDevicesFromConfig carga los dispositivos desde el archivo de configuración TOML
@@ -618,9 +668,7 @@ func (c *ModbusClient) GetAllDevices() map[string]*ModbusDeviceConfig {
 
 	// Crear una copia del mapa para evitar problemas de concurrencia
 	devicesCopy := make(map[string]*ModbusDeviceConfig, len(c.devices))
-	for id, device := range c.devices {
-		devicesCopy[id] = device
-	}
+	maps.Copy(devicesCopy, c.devices)
 
 	return devicesCopy
 }

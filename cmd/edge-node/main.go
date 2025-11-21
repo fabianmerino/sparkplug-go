@@ -57,9 +57,12 @@ func main() {
 	)
 
 	// Configurar cliente Modbus TCP
-	mbClient, err := modbus.NewModbusTCPClient("127.0.0.1:5020")
+	mbClient, err := modbus.NewModbusTCPClient("tcp://127.0.0.1:5020")
 	if err != nil {
 		log.Fatalf("Error creando cliente Modbus TCP: %v", err)
+	}
+	if err := mbClient.InitClient(); err != nil {
+		log.Fatalf("Error inicializando cliente Modbus TCP: %v", err)
 	}
 
 	// Cargar configuración de registros Modbus desde archivo TOML

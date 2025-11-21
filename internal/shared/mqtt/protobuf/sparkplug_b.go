@@ -17,7 +17,7 @@ var seqCounter uint64
 func CreateSparkplugPayload(metrics []ports.MetricPayload) (*Payload, error) {
 	ts := uint64(time.Now().UnixMilli())
 	seqNum := atomic.AddUint64(&seqCounter, 1)
-	id := uuid.New().String()
+	id := uuid.NewString()
 
 	p := &Payload{
 		Timestamp: &ts,
