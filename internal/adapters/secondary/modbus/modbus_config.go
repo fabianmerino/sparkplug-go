@@ -10,17 +10,17 @@ import (
 	"github.com/BurntSushi/toml"
 )
 
-// ModbusRegisterConfig representa la configuración completa de registros Modbus
+// ModbusRegisterConfig represents the full Modbus registers configuration
 type ModbusRegisterConfig struct {
 	Devices []DeviceConfig `toml:"devices"`
 }
 
-// DeviceConfig representa la configuración de un dispositivo Modbus
+// DeviceConfig represents the configuration of a Modbus device
 type DeviceConfig struct {
 	ID               string               `toml:"id"`
 	Name             string               `toml:"name"`
 	Type             string               `toml:"type"`
-	SlaveID          int                  `toml:"slave_id"`
+	SlaveID          byte                 `toml:"slave_id"`
 	PollInterval     string               `toml:"poll_interval"`
 	DiscreteInputs   []RegisterDefinition `toml:"discrete_inputs"`
 	Coils            []RegisterDefinition `toml:"coils"`
@@ -28,7 +28,7 @@ type DeviceConfig struct {
 	HoldingRegisters []RegisterDefinition `toml:"holding_registers"`
 }
 
-// RegisterDefinition representa un registro Modbus individual
+// RegisterDefinition represents an individual Modbus register
 type RegisterDefinition struct {
 	Name        string  `toml:"name"`
 	Address     []int   `toml:"address"`
@@ -40,47 +40,47 @@ type RegisterDefinition struct {
 	Writable    bool    `toml:"writable"`
 }
 
-// LoadModbusRegisterConfig carga la configuración de registros Modbus desde un archivo TOML
+// LoadModbusRegisterConfig loads the Modbus register configuration from a TOML file
 func LoadModbusRegisterConfig(configPath string) (*ModbusRegisterConfig, error) {
 	var config ModbusRegisterConfig
 
-	// Leer archivo de configuración
+	// Read config file
 	data, err := os.ReadFile(configPath)
 	if err != nil {
-		return nil, fmt.Errorf("error leyendo archivo de configuración: %w", err)
+		return nil, fmt.Errorf("error reading config file: %w", err)
 	}
 
-	// Decodificar TOML
+	// Decode TOML
 	if _, err := toml.Decode(string(data), &config); err != nil {
-		return nil, fmt.Errorf("error decodificando configuración TOML: %w", err)
+		return nil, fmt.Errorf("error decoding TOML config: %w", err)
 	}
 
 	return &config, nil
 }
 
-// ConvertToModbusDeviceConfig convierte la configuración del archivo TOML a la estructura ModbusDeviceConfig
+// ConvertToModbusDeviceConfig converts the TOML config into ModbusDeviceConfig structures
 func (c *ModbusRegisterConfig) ConvertToModbusDeviceConfig() ([]ModbusDeviceConfig, error) {
 	var devices []ModbusDeviceConfig
 
 	for _, deviceCfg := range c.Devices {
-		// Parsear el tipo de dispositivo
+		// Parse device type
 		deviceType := DeviceType(deviceCfg.Type)
 		if deviceType != DeviceTypeMeter && deviceType != DeviceTypeRecloser {
-			// Si no es un tipo conocido, usar meter como default
-			log.Printf("Tipo de dispositivo desconocido %s, usando 'meter' como predeterminado", deviceCfg.Type)
+			// If unknown type, use meter as default
+			log.Printf("Unknown device type %s, using 'meter' as default", deviceCfg.Type)
 			deviceType = DeviceTypeMeter
 		}
 
-		// Parsear intervalo de polling
+		// Parse polling interval
 		pollInterval, err := time.ParseDuration(deviceCfg.PollInterval)
 		if err != nil {
-			return nil, fmt.Errorf("error parseando intervalo de polling '%s' para dispositivo %s: %w", deviceCfg.PollInterval, deviceCfg.ID, err)
+			return nil, fmt.Errorf("error parsing poll interval '%s' for device %s: %w", deviceCfg.PollInterval, deviceCfg.ID, err)
 		}
 
-		// Convertir registros
+		// Convert registers
 		var registers []RegisterConfig
 
-		// Procesar discrete inputs
+		// Process discrete inputs
 		for _, reg := range deviceCfg.DiscreteInputs {
 			if len(reg.Address) == 0 {
 				continue
@@ -95,7 +95,7 @@ func (c *ModbusRegisterConfig) ConvertToModbusDeviceConfig() ([]ModbusDeviceConf
 			})
 		}
 
-		// Procesar coils
+		// Process coils
 		for _, reg := range deviceCfg.Coils {
 			if len(reg.Address) == 0 {
 				continue
@@ -110,7 +110,7 @@ func (c *ModbusRegisterConfig) ConvertToModbusDeviceConfig() ([]ModbusDeviceConf
 			})
 		}
 
-		// Procesar input registers
+		// Process input registers
 		for _, reg := range deviceCfg.InputRegisters {
 			if len(reg.Address) == 0 {
 				continue
@@ -131,7 +131,7 @@ func (c *ModbusRegisterConfig) ConvertToModbusDeviceConfig() ([]ModbusDeviceConf
 			registers = append(registers, regConfig)
 		}
 
-		// Procesar holding registers
+		// Process holding registers
 		for _, reg := range deviceCfg.HoldingRegisters {
 			if len(reg.Address) == 0 {
 				continue
@@ -152,7 +152,7 @@ func (c *ModbusRegisterConfig) ConvertToModbusDeviceConfig() ([]ModbusDeviceConf
 			registers = append(registers, regConfig)
 		}
 
-		// Crear la configuración del dispositivo
+		// Create the device configuration
 		deviceConfig := ModbusDeviceConfig{
 			ID:           deviceCfg.ID,
 			Name:         deviceCfg.Name,
@@ -168,7 +168,7 @@ func (c *ModbusRegisterConfig) ConvertToModbusDeviceConfig() ([]ModbusDeviceConf
 	return devices, nil
 }
 
-// convertByteOrder convierte los formatos de orden de bytes del archivo de configuración al formato usado por el cliente
+// convertByteOrder converts the byte order formats from the config file to the client's format
 func convertByteOrder(byteOrder string) string {
 	switch strings.ToUpper(byteOrder) {
 	case "AB", "ABCD":
@@ -176,11 +176,11 @@ func convertByteOrder(byteOrder string) string {
 	case "BA", "DCBA":
 		return "little-endian"
 	default:
-		return "big-endian" // Default a big-endian si no se especifica
+		return "big-endian" // Default to big-endian if not specified
 	}
 }
 
-// convertDataType convierte los tipos de datos del archivo de configuración al formato usado por el cliente
+// convertDataType converts the data types from the config file to the client's format
 func convertDataType(dataType string) string {
 	switch strings.ToUpper(dataType) {
 	case "INT16":
@@ -195,18 +195,18 @@ func convertDataType(dataType string) string {
 		return "float32"
 	case "STRING":
 		return "string"
-	case "FIXED": // Valores con signo en formato fixed-point
+	case "FIXED": // Signed values in fixed-point format
 		return "int16"
-	case "UFIXED": // Valores sin signo en formato fixed-point
+	case "UFIXED": // Unsigned values in fixed-point format
 		return "uint16"
 	default:
-		return "uint16" // Default a uint16 si no se reconoce el tipo
+		return "uint16" // Default to uint16 if type is not recognized
 	}
 }
 
-// ConfigFileName devuelve la ruta al archivo de configuración de registros Modbus
+// ConfigFileName returns the path to the modbus register config file
 func ConfigFileName() string {
-	// Búsqueda en diferentes ubicaciones en orden de prioridad
+	// Search different locations in order of priority
 	paths := []string{
 		"./modbus_register_config.toml",
 		"./config/modbus_register_config.toml",
@@ -219,6 +219,6 @@ func ConfigFileName() string {
 		}
 	}
 
-	// Si no se encuentra, devolver la ruta default
+	// If not found, return the default path
 	return "config/modbus_register_config.toml"
 }
