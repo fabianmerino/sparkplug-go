@@ -65,8 +65,9 @@ La aplicación utiliza arquitectura hexagonal (puertos y adaptadores) para separ
 │           ├── mqtt         # Cliente MQTT para Sparkplug
 │           ├── storage      # Persistencia (BBolt y memoria)
 │           ├── drivers      # Factory pattern y hot-reload
-│           ├── modbus       # Driver Modbus
-│           └── opcua        # Driver OPC-UA
+│           ├── modbus       # Driver Modbus TCP/RTU
+│           ├── opcua        # Driver OPC-UA
+│           └── dnp3         # Driver DNP3 (SCADA)
 └── go.mod                   # Dependencias Go
 ```
 
@@ -133,6 +134,14 @@ Ejecutar el Edge Node con drivers configurados:
 .\build\edge-node.exe
 ```
 
+### Protocolos Soportados
+
+El Edge Node soporta múltiples protocolos industriales:
+
+- **Modbus TCP/RTU**: Comunicación con PLCs y dispositivos industriales
+- **OPC-UA**: Cliente OPC-UA con soporte para múltiples políticas de seguridad
+- **DNP3**: Protocolo SCADA para utilities (stub/esqueleto implementado)
+
 Para habilitar/deshabilitar Edge Node, editar `config/config.yaml`:
 
 ```yaml
@@ -144,12 +153,15 @@ edge_node:
       config_file: "config/modbus_devices.yaml"
     - type: opcua
       config_file: "config/opcua_devices.yaml"
+    - type: dnp3
+      config_file: "config/dnp3_devices.yaml"
 ```
 
 ### Desarrollo de Nuevos Drivers
 
 Ver [docs/DRIVER_ARCHITECTURE.md](docs/DRIVER_ARCHITECTURE.md) para una guía completa sobre:
 - Estructura de la arquitectura de drivers
+- Protocolos soportados y su estado
 - Cómo implementar un nuevo protocolo
 - Patrones de configuración
 - Testing y debugging

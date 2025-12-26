@@ -90,28 +90,89 @@ devices:
 
 ### OPC-UA
 
-**Status**: 🚧 Planned
+**Status**: ✅ Implemented
 
 **Configuration**: `config/opcua_devices.yaml`
 
-**Features** (Planned):
+**Features**:
 - Client/Server communication
-- Security policies (None, Basic128Rsa15, Basic256)
-- Subscription-based data collection
-- Browse server namespace
-- Read/Write nodes
+- Security policies (None, Basic128Rsa15, Basic256, etc.)
+- Multiple authentication modes (Anonymous, Username, Certificate)
+- Read/Write nodes with data type conversion
+- Namespace-aware node ID parsing
+- Polling-based data collection
+- Hot-reload support
+
+**Example Configuration**:
+```yaml
+connection:
+  endpoint: "opc.tcp://127.0.0.1:49320"
+  security_policy: "None"
+  security_mode: "None"
+  auth_mode: "Anonymous"
+  timeout: 10s
+  request_timeout: 5s
+
+devices:
+  - id: demo_server
+    name: "Demo OPC-UA Server"
+    namespace: 2
+    poll_interval: 2s
+    nodes:
+      - name: temperature
+        node_id: "s=PLC1.Temperature"
+        data_type: Float
+        unit: "°C"
+        writable: false
+```
 
 ### DNP3
 
-**Status**: 📋 Planned
+**Status**: ✅ Implemented (Stub)
 
 **Configuration**: `config/dnp3_devices.yaml`
 
-**Features** (Planned):
-- Serial and TCP communication
-- Unsolicited responses
-- Time synchronization
-- Event buffering
+**Features**:
+- TCP and serial communication support
+- Master/Outstation architecture
+- Binary inputs/outputs (status and control)
+- Analog inputs/outputs (measurements and setpoints)
+- Counter points (accumulated values)
+- Integrity polling
+- Unsolicited response support
+- Scale and offset transformations
+- Hot-reload support
+
+**Note**: Current implementation is a stub/skeleton. Full DNP3 protocol stack requires integration with a DNP3 library or custom implementation.
+
+**Example Configuration**:
+```yaml
+connection:
+  type: tcp
+  address: "127.0.0.1:20000"
+  timeout: 10s
+
+master:
+  address: 1
+  response_timeout: 5s
+  enable_unsolicited: true
+
+outstations:
+  - id: substation_01
+    name: "Distribution Substation 01"
+    address: 10
+    poll_interval: 5s
+    points:
+      binary_inputs:
+        - name: breaker_status
+          index: 0
+          description: "Main breaker status"
+      analog_inputs:
+        - name: voltage_phase_a
+          index: 0
+          data_type: Float
+          unit: "V"
+```
 
 ### Siemens S7
 
