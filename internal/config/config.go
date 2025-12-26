@@ -5,6 +5,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/go-playground/validator/v10"
 	"github.com/spf13/viper"
 )
 
@@ -14,6 +15,7 @@ type Config struct {
 	MQTT      MQTTConfig      `mapstructure:"mqtt"`
 	Storage   StorageConfig   `mapstructure:"storage"`
 	Sparkplug SparkplugConfig `mapstructure:"sparkplug"`
+	EdgeNode  EdgeNodeConfig  `mapstructure:"edge_node"`
 }
 
 // ServerConfig holds the configuration for the HTTP server
@@ -44,6 +46,19 @@ type SparkplugConfig struct {
 	HostAppID  string `mapstructure:"host_app_id"`
 	// AutoDiscoverable enables Sparkplug B automatic discovery via rebirth
 	AutoDiscoverable bool `mapstructure:"auto-discoverable"`
+}
+
+// EdgeNodeConfig holds configuration for Edge Node operation
+type EdgeNodeConfig struct {
+	Enabled   bool          `mapstructure:"enabled" validate:"required"`
+	HotReload bool          `mapstructure:"hot_reload"`
+	Drivers   []DriverEntry `mapstructure:"drivers" validate:"dive"`
+}
+
+// DriverEntry represents a driver configuration entry
+type DriverEntry struct {
+	Type       string `mapstructure:"type" validate:"required,oneof=modbus opcua dnp3 s7 ethernetip"`
+	ConfigFile string `mapstructure:"config_file" validate:"required"`
 }
 
 // LoadConfig loads the application configuration from a file and environment variables
@@ -101,6 +116,12 @@ func LoadConfig() (*Config, error) {
 		return nil, fmt.Errorf("unable to decode into struct: %w", err)
 	}
 
+	// Validate configuration
+	validate := validator.New()
+	if err := validate.Struct(config); err != nil {
+		return nil, fmt.Errorf("configuration validation failed: %w", err)
+	}
+
 	return config, nil
 }
 
@@ -124,6 +145,10 @@ func setDefaults() {
 	viper.SetDefault("sparkplug.edge_node_id", "PrimaryHost")
 	viper.SetDefault("sparkplug.host_app_id", "sparkplug-host-app-instance-1") // <-- Add default
 	viper.SetDefault("sparkplug.auto-discoverable", false)
+
+	// Edge Node defaults
+	viper.SetDefault("edge_node.enabled", false)
+	viper.SetDefault("edge_node.hot_reload", false)
 }
 
 // generateDefaultConfigFile creates a default configuration file
