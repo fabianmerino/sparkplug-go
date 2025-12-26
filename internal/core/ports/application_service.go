@@ -2,16 +2,16 @@ package ports
 
 import "github.com/fabianmerino/sparkplug-go/internal/core/domain"
 
-// ApplicationService define los casos de uso principales de la aplicación.
+// ApplicationService defines the main use cases of the application.
 type ApplicationService interface {
-	// Operaciones sobre nodos
+	// Operations on nodes
 	GetAllNodes() ([]*domain.Node, error)
 	GetNodeByID(id string) (*domain.Node, error)
 	SendNodeCommand(groupID, nodeID string, metrics []MetricPayload) error
 	// AddNode registers a new node and requests its rebirth
 	AddNode(groupID, nodeID string) (*domain.Node, error)
 
-	// Operaciones sobre dispositivos
+	// Operations on devices
 	GetAllDevices() ([]*domain.Device, error)
 	GetDeviceByID(id string) (*domain.Device, error)
 	GetDevicesByNodeID(nodeID string) ([]*domain.Device, error)
@@ -19,7 +19,7 @@ type ApplicationService interface {
 	// AddDevice registers a new device and requests its rebirth
 	AddDevice(groupID, nodeID, deviceID string) (*domain.Device, error)
 
-	// Operaciones sobre métricas
+	// Operations on metrics
 	GetAllMetrics() ([]*domain.Metric, error)
 	GetMetricByID(id string) (*domain.Metric, error)
 	GetMetricsByDeviceID(deviceID string) ([]*domain.Metric, error)
