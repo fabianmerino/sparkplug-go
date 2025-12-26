@@ -334,16 +334,43 @@ func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 	var metrics []ports.MetricPayload
 
 	if err := proto.Unmarshal(payload, protoPayload); err == nil {
-		log.Printf("Received protobuf payload on topic %s seq:%d with %d metrics", topic, *protoPayload.Seq, len(protoPayload.Metrics))
+		var seq uint64
 		if protoPayload.Seq != nil {
+			seq = *protoPayload.Seq
+		}
+		log.Printf("Received protobuf payload on topic %s seq:%d with %d metrics", topic, seq, len(protoPayload.Metrics))
+		if protoPayload.Seq != nil {
+			seq := *protoPayload.Seq
 			c.mu.Lock()
-			last := c.lastSeq[topic]
-			if *protoPayload.Seq <= last {
-				log.Printf("Ignoring out-of-order or duplicate message for topic %s seq %d (last %d)", topic, *protoPayload.Seq, last)
+			last, known := c.lastSeq[topic]
+
+			// Validate sequence number (0-255 with wrap-around)
+			// NBIRTH always resets sequence.
+			// If not known (first message), accept it.
+			isValid := true
+			if messageType == NBIRTH {
+				isValid = true
+			} else if !known {
+				isValid = true
+			} else {
+				if seq == last {
+					isValid = false // Duplicate
+				} else if seq < last {
+					// Check for wrap-around (e.g. last=255, seq=0)
+					// If difference is large (e.g. > 128), it's likely a wrap-around (new)
+					// If difference is small, it's an old message
+					if last-seq < 128 {
+						isValid = false
+					}
+				}
+			}
+
+			if !isValid {
+				log.Printf("Ignoring out-of-order or duplicate message for topic %s seq %d (last %d)", topic, seq, last)
 				c.mu.Unlock()
 				return
 			}
-			c.lastSeq[topic] = *protoPayload.Seq
+			c.lastSeq[topic] = seq
 			c.mu.Unlock()
 		}
 		domainMetrics, err := protobuf.ExtractDomainMetrics(protoPayload, groupID, nodeID, deviceID)
@@ -393,6 +420,9 @@ func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 		}
 	case DDATA:
 		c.processMetrics(groupID, nodeID, deviceID, metrics)
+	case NCMD, DCMD:
+		// Host application ignores its own commands or commands from other hosts
+		log.Printf("Ignoring command message %s on topic %s", messageType, topic)
 	default:
 		if messageType != "STATE" {
 			log.Printf("Unknown or unhandled message type: %s on topic %s", messageType, topic)
@@ -545,6 +575,21 @@ func (c *SparkplugClient) HandleMetricUpdate(groupID, nodeID, deviceID, name str
 
 // processMetrics processes metrics from a DDATA message
 func (c *SparkplugClient) processMetrics(groupID, nodeID, deviceID string, metrics []ports.MetricPayload) {
+	// Check if device exists before processing metrics to avoid multiple errors and request rebirth if needed
+	if deviceID != "" {
+		_, err := c.deviceRepository.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
+		if err != nil {
+			log.Printf("Device %s/%s/%s not found during DDATA processing", groupID, nodeID, deviceID)
+			if c.autoDiscoverable {
+				log.Printf("Auto-discovery enabled. Requesting Node Rebirth for %s/%s to discover device", groupID, nodeID)
+				if err := c.SendNodeRebirthCommand(groupID, nodeID); err != nil {
+					log.Printf("Failed to send Node Rebirth command: %v", err)
+				}
+			}
+			return
+		}
+	}
+
 	for _, metricPayload := range metrics {
 		dataType := mapDataType(metricPayload.DataType)
 		err := c.HandleMetricUpdate(
