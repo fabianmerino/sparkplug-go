@@ -18,3 +18,9 @@
 
 config/config.yaml
 tmp/
+
+# Build output
+build/
+
+# Runtime data
+data/*.db
