@@ -16,12 +16,19 @@ var seqCounter uint64
 // CreateSparkplugPayload builds a Sparkplug B payload from internal metrics
 func CreateSparkplugPayload(metrics []ports.MetricPayload) (*Payload, error) {
 	ts := uint64(time.Now().UnixMilli())
-	seqNum := atomic.AddUint64(&seqCounter, 1)
+
+	// Increment sequence number and wrap around 0-255
+	newSeq := atomic.AddUint64(&seqCounter, 1)
+	if newSeq > 255 {
+		atomic.StoreUint64(&seqCounter, 0)
+		newSeq = 0
+	}
+
 	id := uuid.NewString()
 
 	p := &Payload{
 		Timestamp: &ts,
-		Seq:       &seqNum,
+		Seq:       &newSeq,
 		Uuid:      &id,
 	}
 	for _, m := range metrics {
@@ -47,33 +54,127 @@ func convertMetricToProto(mp ports.MetricPayload) (*Payload_Metric, error) {
 	}
 	switch dm {
 	case DataType_Int8, DataType_Int16, DataType_Int32:
-		val, ok := mp.Value.(int)
-		if !ok {
-			return nil, fmt.Errorf("value not int for %s", mp.Name)
+		var val int
+		switch v := mp.Value.(type) {
+		case int:
+			val = v
+		case int64:
+			val = int(v)
+		case int32:
+			val = int(v)
+		case int16:
+			val = int(v)
+		case int8:
+			val = int(v)
+		case float64:
+			val = int(v)
+		case float32:
+			val = int(v)
+		case uint:
+			val = int(v)
+		case uint64:
+			val = int(v)
+		case uint32:
+			val = int(v)
+		case uint16:
+			val = int(v)
+		case uint8:
+			val = int(v)
+		default:
+			return nil, fmt.Errorf("value not int-compatible for %s (got %T)", mp.Name, mp.Value)
 		}
 		pm.Value = &Payload_Metric_IntValue{IntValue: uint32(val)}
 	case DataType_UInt8, DataType_UInt16, DataType_UInt32, DataType_UInt64:
-		u64, ok := mp.Value.(uint64)
-		if !ok {
-			f, ok2 := mp.Value.(uint)
-			if ok2 {
-				u64 = uint64(f)
-			}
+		var u64 uint64
+		switch v := mp.Value.(type) {
+		case uint64:
+			u64 = v
+		case uint32:
+			u64 = uint64(v)
+		case uint16:
+			u64 = uint64(v)
+		case uint8:
+			u64 = uint64(v)
+		case uint:
+			u64 = uint64(v)
+		case int64:
+			u64 = uint64(v)
+		case int32:
+			u64 = uint64(v)
+		case int16:
+			u64 = uint64(v)
+		case int8:
+			u64 = uint64(v)
+		case int:
+			u64 = uint64(v)
+		case float64:
+			u64 = uint64(v)
+		case float32:
+			u64 = uint64(v)
+		default:
+			return nil, fmt.Errorf("value not uint-compatible for %s (got %T)", mp.Name, mp.Value)
 		}
 		pm.Value = &Payload_Metric_LongValue{LongValue: u64}
 	case DataType_Float:
-		f, ok := mp.Value.(float32)
-		if !ok {
-			f2, ok2 := mp.Value.(float64)
-			if ok2 {
-				f = float32(f2)
-			}
+		var f float32
+		switch v := mp.Value.(type) {
+		case float32:
+			f = v
+		case float64:
+			f = float32(v)
+		case int:
+			f = float32(v)
+		case int64:
+			f = float32(v)
+		case int32:
+			f = float32(v)
+		case int16:
+			f = float32(v)
+		case int8:
+			f = float32(v)
+		case uint:
+			f = float32(v)
+		case uint64:
+			f = float32(v)
+		case uint32:
+			f = float32(v)
+		case uint16:
+			f = float32(v)
+		case uint8:
+			f = float32(v)
+		default:
+			return nil, fmt.Errorf("value not float-compatible for %s (got %T)", mp.Name, mp.Value)
 		}
 		pm.Value = &Payload_Metric_FloatValue{FloatValue: f}
 	case DataType_Double:
-		d, ok := mp.Value.(float64)
-		if !ok {
-			return nil, fmt.Errorf("value not double for %s", mp.Name)
+		var d float64
+		switch v := mp.Value.(type) {
+		case float64:
+			d = v
+		case float32:
+			d = float64(v)
+		case int:
+			d = float64(v)
+		case int64:
+			d = float64(v)
+		case int32:
+			d = float64(v)
+		case int16:
+			d = float64(v)
+		case int8:
+			d = float64(v)
+		case uint:
+			d = float64(v)
+		case uint64:
+			d = float64(v)
+		case uint32:
+			d = float64(v)
+		case uint16:
+			d = float64(v)
+		case uint8:
+			d = float64(v)
+		default:
+			return nil, fmt.Errorf("value not double-compatible for %s (got %T)", mp.Name, mp.Value)
 		}
 		pm.Value = &Payload_Metric_DoubleValue{DoubleValue: d}
 	case DataType_Boolean:
