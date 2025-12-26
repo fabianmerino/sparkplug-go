@@ -1,0 +1,94 @@
+# Modbus Register Configuration
+# This file defines the registers to read for different Modbus devices
+
+## Power Meter Configuration
+[[devices]]
+id = "meter1"
+name = "Power Meter 1"
+type = "meter"
+slave_id = 1
+poll_interval = "5s"
+
+  ## Discrete Inputs (read-only digital inputs)
+  discrete_inputs = [
+    { name = "system_ok",      address = [0], description = "System status flag" },
+    { name = "phase_loss",     address = [1], description = "Phase loss detection" },
+    { name = "voltage_alarm",  address = [2], description = "Voltage level alarm" },
+    { name = "current_alarm",  address = [3], description = "Current level alarm" },
+  ]
+
+  ## Coils (read-write digital outputs)
+  coils = [
+    { name = "relay1",        address = [0], description = "Control relay 1" },
+    { name = "relay2",        address = [1], description = "Control relay 2" },
+    { name = "reset_alarms",  address = [2], description = "Reset all alarms" },
+  ]
+
+  ## Input Registers (read-only analog inputs)
+  input_registers = [
+    { name = "temperature", byte_order = "AB", data_type = "INT16", scale = 0.1, unit = "°C", address = [0], description = "Device temperature" },
+    { name = "humidity",    byte_order = "AB", data_type = "UINT16", scale = 0.1, unit = "%", address = [1], description = "Device humidity" }
+  ]
+
+  ## Holding Registers (read-write analog values)
+  holding_registers = [
+    { name = "voltage_l1",   byte_order = "AB",   data_type = "FIXED", scale = 0.1,   unit = "V", address = [0], description = "Line 1 voltage" },
+    { name = "voltage_l2",   byte_order = "AB",   data_type = "FIXED", scale = 0.1,   unit = "V", address = [1], description = "Line 2 voltage" },
+    { name = "voltage_l3",   byte_order = "AB",   data_type = "FIXED", scale = 0.1,   unit = "V", address = [2], description = "Line 3 voltage" },
+    { name = "current_l1",   byte_order = "AB",   data_type = "FIXED", scale = 0.01,  unit = "A", address = [3], description = "Line 1 current" },
+    { name = "current_l2",   byte_order = "AB",   data_type = "FIXED", scale = 0.01,  unit = "A", address = [4], description = "Line 2 current" },
+    { name = "current_l3",   byte_order = "AB",   data_type = "FIXED", scale = 0.01,  unit = "A", address = [5], description = "Line 3 current" },
+    { name = "active_power", byte_order = "ABCD", data_type = "FIXED", scale = 0.1,   unit = "W", address = [6, 7], description = "Total active power" },
+    { name = "energy",       byte_order = "ABCD", data_type = "FIXED", scale = 0.001, unit = "kWh", address = [8, 9], description = "Total energy consumption" },
+    { name = "frequency",    byte_order = "AB",   data_type = "UFIXED", scale = 0.1,  unit = "Hz", address = [10], description = "Line frequency" },
+    { name = "power_factor", byte_order = "AB",   data_type = "FIXED", scale = 0.01,  unit = "", address = [11], description = "Power factor" },
+    { name = "serial_number", byte_order = "AB",  data_type = "STRING", address = [100, 101, 102, 103], description = "Device serial number" },
+    { name = "alarm_threshold", byte_order = "AB", data_type = "UINT16", scale = 1.0, unit = "", address = [200], writable = true, description = "Alarm threshold setting" }
+  ]
+
+## Recloser Configuration
+[[devices]]
+id = "recloser1"
+name = "Recloser 1"
+type = "recloser"
+slave_id = 2
+poll_interval = "2s"
+
+  ## Discrete Inputs
+  discrete_inputs = [
+    { name = "door_open",       address = [0], description = "Door open sensor" },
+    { name = "local_remote",    address = [1], description = "Local/Remote switch status" },
+    { name = "fault_detected",  address = [2], description = "Fault detection status" },
+    { name = "battery_low",     address = [3], description = "Battery low indicator" },
+  ]
+
+  ## Coils
+  coils = [
+    { name = "close_command",     address = [0], writable = true, description = "Close recloser command" },
+    { name = "open_command",      address = [1], writable = true, description = "Open recloser command" },
+    { name = "reset_command",     address = [2], writable = true, description = "Reset recloser command" },
+    { name = "auto_reclose_enable", address = [3], writable = true, description = "Enable/disable auto-reclose" },
+  ]
+
+  ## Holding Registers
+  holding_registers = [
+    { name = "position",          byte_order = "AB", data_type = "UINT16", scale = 1.0, unit = "%", address = [0], description = "Recloser position" },
+    { name = "trip_count",        byte_order = "AB", data_type = "UINT16", scale = 1.0, unit = "", address = [1], description = "Number of trips" },
+    { name = "fault_current",     byte_order = "ABCD", data_type = "FLOAT32-IEEE", scale = 1.0, unit = "A", address = [2, 3], description = "Last fault current" },
+    { name = "reclose_time",      byte_order = "AB", data_type = "UINT16", scale = 0.1, unit = "s", address = [4], writable = true, description = "Reclose time delay" },
+    { name = "firmware_version",  byte_order = "AB", data_type = "UINT16", scale = 0.01, unit = "", address = [5], description = "Firmware version" },
+    { name = "max_fault_current", byte_order = "ABCD", data_type = "FLOAT32-IEEE", scale = 1.0, unit = "A", address = [6, 7], writable = true, description = "Maximum fault current setting" },
+    { name = "open_operations",   byte_order = "AB", data_type = "UINT16", scale = 1.0, unit = "", address = [8], description = "Lifetime open operations count" },
+    { name = "close_operations",  byte_order = "AB", data_type = "UINT16", scale = 1.0, unit = "", address = [9], description = "Lifetime close operations count" },
+    { name = "status_flags",      byte_order = "AB", data_type = "UINT16", scale = 1.0, unit = "", address = [10], description = "Status flags register" }
+  ]
+
+  ## Input Registers
+  input_registers = [
+    { name = "phase_a_current",  byte_order = "ABCD", data_type = "FLOAT32-IEEE", scale = 1.0, unit = "A", address = [0, 1], description = "Phase A current" },
+    { name = "phase_b_current",  byte_order = "ABCD", data_type = "FLOAT32-IEEE", scale = 1.0, unit = "A", address = [2, 3], description = "Phase B current" },
+    { name = "phase_c_current",  byte_order = "ABCD", data_type = "FLOAT32-IEEE", scale = 1.0, unit = "A", address = [4, 5], description = "Phase C current" },
+    { name = "ground_current",   byte_order = "ABCD", data_type = "FLOAT32-IEEE", scale = 1.0, unit = "A", address = [6, 7], description = "Ground current" },
+    { name = "battery_voltage",  byte_order = "AB", data_type = "UINT16", scale = 0.1, unit = "V", address = [8], description = "Battery voltage" },
+    { name = "cabinet_temperature", byte_order = "AB", data_type = "INT16", scale = 0.1, unit = "°C", address = [9], description = "Cabinet temperature" }
+  ]

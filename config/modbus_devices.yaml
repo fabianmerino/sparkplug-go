@@ -1,0 +1,183 @@
+# Modbus Device Configuration
+# Connection settings for Modbus communication
+
+connection:
+  type: tcp                    # Connection type: tcp | rtu
+  address: "127.0.0.1:5020"    # IP:Port for TCP connection
+  # serial_port: "/dev/ttyUSB0" # Serial port for RTU (uncomment for RTU mode)
+  # baud_rate: 9600             # Baud rate for RTU
+  # data_bits: 8                # Data bits for RTU
+  # parity: "N"                 # Parity: N (None), E (Even), O (Odd)
+  # stop_bits: 1                # Stop bits for RTU
+  timeout: 5s                   # Read/write timeout
+  transmission_mode: auto       # Transmission mode: auto | TCP | RTUOverTCP | RTU | ASCII
+
+# Device configurations
+devices:
+  - id: modsim001
+    name: "Modsim Device 001"
+    slave_id: 1
+    poll_interval: 2s
+
+    registers:
+      # Coils (read-write digital)
+      # poll,coil,0,12,BE_BE
+      coils:
+        - name: coil01-08
+          address: [0]
+          data_type: BOOL8
+          writable: true
+          description: "Coils 1 to 8"
+
+        - name: coil09-12
+          address: [1]
+          data_type: BOOL8
+          writable: true
+          description: "Coils 9 to 12"
+
+      # Discrete Inputs (read-only digital)
+      # poll,discrete_input,10000,16,BE_BE
+      discrete_inputs:
+        - name: di01-08
+          address: [10000]
+          data_type: BOOL8
+          description: "Discrete Inputs 1 to 8"
+
+        - name: di09-16
+          address: [10001]
+          data_type: BOOL8
+          description: "Discrete Inputs 9 to 16"
+
+      # Input Registers (read-only analog)
+      # poll,input_register,30000,20,BE_BE
+      input_registers:
+        - name: input_reg01
+          address: [30000]
+          data_type: UINT16
+          byte_order: AB
+        - name: input_reg02
+          address: [30001]
+          data_type: UINT16
+          byte_order: AB
+        - name: input_reg03
+          address: [30002]
+          data_type: UINT16
+          byte_order: AB
+        - name: input_reg04
+          address: [30003]
+          data_type: UINT16
+          byte_order: AB
+        - name: input_reg05
+          address: [30004]
+          data_type: INT16
+          byte_order: AB
+        - name: input_reg06
+          address: [30005]
+          data_type: INT16
+          byte_order: AB
+        - name: input_reg07
+          address: [30006]
+          data_type: INT16
+          byte_order: AB
+        - name: input_reg08
+          address: [30007]
+          data_type: INT16
+          byte_order: AB
+        - name: input_reg09
+          address: [30008, 30009]
+          data_type: UINT32
+          byte_order: ABCD
+        - name: input_reg10
+          address: [30010, 30011]
+          data_type: UINT32
+          byte_order: ABCD
+        - name: input_reg11
+          address: [30012, 30013]
+          data_type: INT32
+          byte_order: ABCD
+        - name: input_reg12
+          address: [30014, 30015]
+          data_type: INT32
+          byte_order: ABCD
+        - name: input_reg13
+          address: [30016, 30017]
+          data_type: FLOAT32-IEEE
+          byte_order: ABCD
+        - name: input_reg14
+          address: [30018, 30019]
+          data_type: FLOAT32-IEEE
+          byte_order: ABCD
+
+      # Holding Registers (read-write analog)
+      # poll,holding_register,40000,20,BE_BE
+      holding_registers:
+        - name: holding_reg01
+          address: [40000]
+          data_type: UINT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg02
+          address: [40001]
+          data_type: UINT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg03
+          address: [40002]
+          data_type: UINT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg04
+          address: [40003]
+          data_type: UINT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg05
+          address: [40004]
+          data_type: INT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg06
+          address: [40005]
+          data_type: INT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg07
+          address: [40006]
+          data_type: INT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg08
+          address: [40007]
+          data_type: INT16
+          byte_order: AB
+          writable: true
+        - name: holding_reg09
+          address: [40008, 40009]
+          data_type: UINT32
+          byte_order: ABCD
+          writable: true
+        - name: holding_reg10
+          address: [40010, 40011]
+          data_type: UINT32
+          byte_order: ABCD
+          writable: true
+        - name: holding_reg11
+          address: [40012, 40013]
+          data_type: INT32
+          byte_order: ABCD
+          writable: true
+        - name: holding_reg12
+          address: [40014, 40015]
+          data_type: INT32
+          byte_order: ABCD
+          writable: true
+        - name: holding_reg13
+          address: [40016, 40017]
+          data_type: FLOAT32-IEEE
+          byte_order: ABCD
+          writable: true
+        - name: holding_reg14
+          address: [40018, 40019]
+          data_type: FLOAT32-IEEE
+          byte_order: ABCD
+          writable: true
