@@ -13,15 +13,15 @@ import (
 
 // DNP3Driver implements the IndustrialDriver interface for DNP3 protocol
 type DNP3Driver struct {
-	name         string
-	configPath   string
-	config       *DNP3FileConfig
-	devices      []ports.DeviceInfo
-	client       *DNP3Client
-	dataHandler  ports.DataHandler
-	mu           sync.RWMutex
-	stopChan     chan struct{}
-	wg           sync.WaitGroup
+	name        string
+	configPath  string
+	config      *DNP3FileConfig
+	devices     []ports.DeviceInfo
+	client      *DNP3Client
+	dataHandler ports.DataHandler
+	mu          sync.RWMutex
+	stopChan    chan struct{}
+	wg          sync.WaitGroup
 }
 
 // NewDNP3Driver creates a new DNP3 driver
@@ -72,7 +72,7 @@ func (d *DNP3Driver) Init(ctx context.Context) error {
 	if d.config.Master.EnableUnsolicited {
 		for _, outstation := range d.config.Outstations {
 			if err := d.client.EnableUnsolicited(outstation.Address); err != nil {
-				log.Printf("DNP3Driver: Failed to enable unsolicited for outstation %d: %v", 
+				log.Printf("DNP3Driver: Failed to enable unsolicited for outstation %d: %v",
 					outstation.Address, err)
 			}
 		}
@@ -252,7 +252,7 @@ func (d *DNP3Driver) pollOutstation(outstation DNP3Outstation) {
 
 	// Perform initial integrity poll
 	if err := d.client.IntegrityPoll(outstation.Address); err != nil {
-		log.Printf("DNP3Driver: Initial integrity poll failed for outstation %s: %v", 
+		log.Printf("DNP3Driver: Initial integrity poll failed for outstation %s: %v",
 			outstation.ID, err)
 	}
 
@@ -262,7 +262,7 @@ func (d *DNP3Driver) pollOutstation(outstation DNP3Outstation) {
 			metrics := d.readOutstation(outstation)
 			if d.dataHandler != nil && len(metrics) > 0 {
 				if err := d.dataHandler(outstation.ID, metrics); err != nil {
-					log.Printf("DNP3Driver: Error in data handler for outstation %s: %v", 
+					log.Printf("DNP3Driver: Error in data handler for outstation %s: %v",
 						outstation.ID, err)
 				}
 			}
@@ -287,7 +287,7 @@ func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) []ports.MetricPay
 				log.Printf("DNP3Driver: Error reading binary input %s: %v", point.Name, err)
 				continue
 			}
-			
+
 			if len(values) > 0 {
 				metrics = append(metrics, ports.MetricPayload{
 					Name:      point.Name,
@@ -308,7 +308,7 @@ func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) []ports.MetricPay
 				log.Printf("DNP3Driver: Error reading analog input %s: %v", point.Name, err)
 				continue
 			}
-			
+
 			if len(values) > 0 {
 				value := d.applyScaleOffset(values[0].Value, point.Scale, point.Offset)
 				metrics = append(metrics, ports.MetricPayload{
@@ -330,7 +330,7 @@ func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) []ports.MetricPay
 				log.Printf("DNP3Driver: Error reading counter %s: %v", point.Name, err)
 				continue
 			}
-			
+
 			if len(values) > 0 {
 				value := d.applyScaleOffset(values[0].Value, point.Scale, point.Offset)
 				metrics = append(metrics, ports.MetricPayload{
