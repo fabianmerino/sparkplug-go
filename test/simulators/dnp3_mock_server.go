@@ -69,7 +69,7 @@ func handleConnection(conn net.Conn) {
 		// In real DNP3, you would parse the request and respond appropriately
 		if n > 0 {
 			log.Printf("  (Frame parsing not implemented - stub mode)")
-			
+
 			// Keep connection alive but don't send invalid DNP3 frames
 			// A real implementation would parse function codes and respond:
 			// - Function Code 1: Read Binary Inputs

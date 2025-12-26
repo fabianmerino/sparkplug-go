@@ -76,21 +76,21 @@ async def main():
     server = Server()
     await server.init()
     server.set_endpoint("opc.tcp://127.0.0.1:49320/freeopcua/server/")
-    
+
     # Configurar namespace
     uri = "http://examples.freeopcua.github.io"
     idx = await server.register_namespace(uri)
-    
+
     # Crear objeto
     myobj = await server.nodes.objects.add_object(idx, "MyObject")
-    
+
     # Agregar variables
     temp_var = await myobj.add_variable(idx, "Temperature", 20.5)
     await temp_var.set_writable()
-    
+
     pressure_var = await myobj.add_variable(idx, "Pressure", 1013.25)
     await pressure_var.set_writable()
-    
+
     async with server:
         while True:
             await asyncio.sleep(1)
@@ -142,16 +142,16 @@ func main() {
         log.Fatalf("Failed to start DNP3 mock server: %v", err)
     }
     defer listener.Close()
-    
+
     log.Println("DNP3 Mock Server listening on 127.0.0.1:20000")
-    
+
     for {
         conn, err := listener.Accept()
         if err != nil {
             log.Printf("Accept error: %v", err)
             continue
         }
-        
+
         go handleConnection(conn)
     }
 }
@@ -159,7 +159,7 @@ func main() {
 func handleConnection(conn net.Conn) {
     defer conn.Close()
     log.Printf("Client connected: %s", conn.RemoteAddr())
-    
+
     buffer := make([]byte, 1024)
     for {
         conn.SetReadDeadline(time.Now().Add(30 * time.Second))
@@ -168,10 +168,10 @@ func handleConnection(conn net.Conn) {
             log.Printf("Connection closed: %v", err)
             return
         }
-        
+
         // Log received data
         log.Printf("Received %d bytes: %x", n, buffer[:n])
-        
+
         // TODO: Parse DNP3 frame and respond
         // For now, just keep connection alive
     }

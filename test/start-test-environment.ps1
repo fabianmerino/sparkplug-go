@@ -111,7 +111,7 @@ try {
     # Mantener el script ejecutándose y mostrar logs
     while ($true) {
         Start-Sleep -Seconds 5
-        
+
         # Verificar que los jobs sigan vivos
         if ($modbusJob.State -ne 'Running') {
             Write-Host "⚠ Modbus Server detenido" -ForegroundColor Red
@@ -123,12 +123,12 @@ try {
 } finally {
     Write-Host ""
     Write-Host "Deteniendo simuladores..." -ForegroundColor Yellow
-    
+
     Stop-Job $modbusJob -ErrorAction SilentlyContinue
     Stop-Job $opcuaJob -ErrorAction SilentlyContinue
     Remove-Job $modbusJob -Force -ErrorAction SilentlyContinue
     Remove-Job $opcuaJob -Force -ErrorAction SilentlyContinue
-    
+
     Write-Host "✓ Simuladores detenidos" -ForegroundColor Green
     Write-Host ""
     Write-Host "Para detener Mosquitto Docker:" -ForegroundColor Yellow
