@@ -224,10 +224,12 @@ func (c *EdgeNodeClient) PublishNodeBirth() error {
 
 	// Métrica obligatoria bdSeq
 	// Reutilizamos el mismo valor que usamos para el will message
+	// Aseguramos que bdSeq esté en el rango 0-255
+	currentBdSeq := atomic.LoadUint64(&c.bdSeq) % 256
 	metrics = append(metrics, ports.MetricPayload{
 		Name:      "bdSeq",
 		DataType:  string(domain.MetricDataTypeUInt64),
-		Value:     atomic.LoadUint64(&c.bdSeq),
+		Value:     currentBdSeq,
 		Timestamp: time.Now().UnixMilli(),
 	})
 
