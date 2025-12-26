@@ -13,8 +13,8 @@ import (
 
 // DNP3FileConfig represents the root configuration for DNP3 devices
 type DNP3FileConfig struct {
-	Connection  DNP3Connection    `yaml:"connection" validate:"required"`
-	Master      DNP3Master        `yaml:"master" validate:"required"`
+	Connection  DNP3Connection   `yaml:"connection" validate:"required"`
+	Master      DNP3Master       `yaml:"master" validate:"required"`
 	Outstations []DNP3Outstation `yaml:"outstations" validate:"required,dive"`
 }
 
@@ -59,8 +59,8 @@ type DNP3Points struct {
 type DNP3Point struct {
 	Name        string  `yaml:"name" validate:"required"`
 	Index       uint16  `yaml:"index" validate:"required"`
-	Group       uint8   `yaml:"group"`      // DNP3 object group (optional, can be inferred from type)
-	Variation   uint8   `yaml:"variation"`  // DNP3 object variation (optional, use default if 0)
+	Group       uint8   `yaml:"group"`     // DNP3 object group (optional, can be inferred from type)
+	Variation   uint8   `yaml:"variation"` // DNP3 object variation (optional, use default if 0)
 	DataType    string  `yaml:"data_type" validate:"omitempty,oneof=Boolean Int16 Int32 Float Double"`
 	Scale       float64 `yaml:"scale"`
 	Offset      float64 `yaml:"offset"`

@@ -13,22 +13,22 @@ import (
 // a DNP3 library like github.com/automatak/dnp3 (C++ with Go bindings) or
 // implementing the DNP3 protocol stack from scratch.
 type DNP3Client struct {
-	config       *DNP3Connection
-	masterAddr   uint16
-	outstations  map[uint16]*OutstationState // address -> state
-	ctx          context.Context
-	cancel       context.CancelFunc
-	mu           sync.RWMutex
-	isConnected  bool
-	timeout      time.Duration
+	config      *DNP3Connection
+	masterAddr  uint16
+	outstations map[uint16]*OutstationState // address -> state
+	ctx         context.Context
+	cancel      context.CancelFunc
+	mu          sync.RWMutex
+	isConnected bool
+	timeout     time.Duration
 }
 
 // OutstationState tracks the state of an outstation
 type OutstationState struct {
-	Address      uint16
-	LastSeen     time.Time
-	IsOnline     bool
-	SequenceNum  uint8
+	Address     uint16
+	LastSeen    time.Time
+	IsOnline    bool
+	SequenceNum uint8
 }
 
 // PointValue represents a DNP3 point value
@@ -42,7 +42,7 @@ type PointValue struct {
 // NewDNP3Client creates a new DNP3 master client
 func NewDNP3Client(config *DNP3Connection, masterAddr uint16) *DNP3Client {
 	ctx, cancel := context.WithCancel(context.Background())
-	
+
 	timeout := config.Timeout
 	if timeout == 0 {
 		timeout = 10 * time.Second
@@ -66,12 +66,12 @@ func (c *DNP3Client) Connect() error {
 	// TODO: Implement actual DNP3 connection
 	// For TCP: Open socket connection
 	// For Serial: Open serial port
-	
+
 	log.Printf("DNP3Client: Connecting to %s (%s)", c.getConnectionString(), c.config.Type)
-	
+
 	// Simulate connection
 	c.isConnected = true
-	
+
 	log.Printf("DNP3Client: Connected as master address %d", c.masterAddr)
 	return nil
 }
@@ -87,7 +87,7 @@ func (c *DNP3Client) Disconnect() error {
 
 	c.cancel()
 	c.isConnected = false
-	
+
 	log.Printf("DNP3Client: Disconnected")
 	return nil
 }
@@ -110,10 +110,10 @@ func (c *DNP3Client) ReadBinaryInputs(outstationAddr uint16, startIndex, count u
 	// - Send request with proper framing (start bytes, CRC, etc.)
 	// - Parse response
 	// - Extract point values and quality flags
-	
-	log.Printf("DNP3Client: Reading binary inputs from outstation %d, start=%d, count=%d", 
+
+	log.Printf("DNP3Client: Reading binary inputs from outstation %d, start=%d, count=%d",
 		outstationAddr, startIndex, count)
-	
+
 	// Stub: return empty result
 	return make([]PointValue, 0), nil
 }
@@ -126,10 +126,10 @@ func (c *DNP3Client) ReadAnalogInputs(outstationAddr uint16, startIndex, count u
 
 	// TODO: Implement DNP3 read request for analog inputs
 	// Similar to ReadBinaryInputs but with analog object groups (30, 32)
-	
-	log.Printf("DNP3Client: Reading analog inputs from outstation %d, start=%d, count=%d", 
+
+	log.Printf("DNP3Client: Reading analog inputs from outstation %d, start=%d, count=%d",
 		outstationAddr, startIndex, count)
-	
+
 	return make([]PointValue, 0), nil
 }
 
@@ -141,10 +141,10 @@ func (c *DNP3Client) ReadCounters(outstationAddr uint16, startIndex, count uint1
 
 	// TODO: Implement DNP3 read request for counters
 	// Counter object groups: 20, 21, 22, 23
-	
-	log.Printf("DNP3Client: Reading counters from outstation %d, start=%d, count=%d", 
+
+	log.Printf("DNP3Client: Reading counters from outstation %d, start=%d, count=%d",
 		outstationAddr, startIndex, count)
-	
+
 	return make([]PointValue, 0), nil
 }
 
@@ -158,10 +158,10 @@ func (c *DNP3Client) WriteBinaryOutput(outstationAddr, index uint16, value bool)
 	// - Use CROB (Control Relay Output Block) object group 12
 	// - Support operate/select-before-operate patterns
 	// - Handle response confirmation
-	
-	log.Printf("DNP3Client: Writing binary output to outstation %d, index=%d, value=%v", 
+
+	log.Printf("DNP3Client: Writing binary output to outstation %d, index=%d, value=%v",
 		outstationAddr, index, value)
-	
+
 	return nil
 }
 
@@ -173,10 +173,10 @@ func (c *DNP3Client) WriteAnalogOutput(outstationAddr, index uint16, value float
 
 	// TODO: Implement DNP3 analog output operation
 	// Analog output object groups: 40, 41
-	
-	log.Printf("DNP3Client: Writing analog output to outstation %d, index=%d, value=%f", 
+
+	log.Printf("DNP3Client: Writing analog output to outstation %d, index=%d, value=%f",
 		outstationAddr, index, value)
-	
+
 	return nil
 }
 
@@ -188,9 +188,9 @@ func (c *DNP3Client) IntegrityPoll(outstationAddr uint16) error {
 
 	// TODO: Implement Class 0 (integrity) poll
 	// Request all static data from the outstation
-	
+
 	log.Printf("DNP3Client: Performing integrity poll on outstation %d", outstationAddr)
-	
+
 	return nil
 }
 
@@ -202,9 +202,9 @@ func (c *DNP3Client) EnableUnsolicited(outstationAddr uint16) error {
 
 	// TODO: Implement unsolicited enable
 	// Function code 20 - Enable Unsolicited
-	
+
 	log.Printf("DNP3Client: Enabling unsolicited responses for outstation %d", outstationAddr)
-	
+
 	return nil
 }
 
@@ -220,7 +220,7 @@ func (c *DNP3Client) getConnectionString() string {
 func (c *DNP3Client) RegisterOutstation(addr uint16) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	
+
 	c.outstations[addr] = &OutstationState{
 		Address:  addr,
 		LastSeen: time.Now(),
@@ -232,7 +232,7 @@ func (c *DNP3Client) RegisterOutstation(addr uint16) {
 func (c *DNP3Client) GetOutstationState(addr uint16) (*OutstationState, bool) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
-	
+
 	state, exists := c.outstations[addr]
 	return state, exists
 }
