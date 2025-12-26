@@ -1,0 +1,191 @@
+# DNP3 Device Configuration
+# Distributed Network Protocol 3 - commonly used in electric utility SCADA systems
+
+connection:
+  type: tcp                    # Connection type: tcp | serial
+  address: "127.0.0.1:20000"   # IP:Port for TCP connection
+  # serial_port: "/dev/ttyUSB0" # Serial port for serial connection
+  # baud_rate: 9600             # Baud rate for serial
+  # data_bits: 8                # Data bits for serial
+  # parity: "N"                 # Parity: N (None), E (Even), O (Odd)
+  # stop_bits: 1                # Stop bits for serial
+  timeout: 10s                  # Communication timeout
+
+# Master station configuration
+master:
+  address: 1                    # DNP3 master address (typically 1)
+  response_timeout: 5s          # Timeout for outstation responses
+  enable_unsolicited: true      # Enable unsolicited response messages
+
+# Outstation (slave) configurations
+outstations:
+  - id: substation_01
+    name: "Distribution Substation 01"
+    address: 10                 # DNP3 outstation address
+    poll_interval: 5s           # Polling interval for this outstation
+
+    points:
+      # Binary Inputs (Status Points) - Read Only
+      binary_inputs:
+        - name: breaker_52_status
+          index: 0
+          description: "Main breaker 52 closed/open status"
+          
+        - name: recloser_status
+          index: 1
+          description: "Recloser position"
+          
+        - name: alarm_ground_fault
+          index: 10
+          description: "Ground fault alarm"
+          
+        - name: alarm_overcurrent
+          index: 11
+          description: "Overcurrent alarm"
+
+      # Binary Outputs (Control Points) - Read/Write
+      binary_outputs:
+        - name: breaker_52_control
+          index: 0
+          writable: true
+          description: "Main breaker 52 control (open/close)"
+          
+        - name: recloser_control
+          index: 1
+          writable: true
+          description: "Recloser control"
+          
+        - name: alarm_reset
+          index: 10
+          writable: true
+          description: "Reset all alarms"
+
+      # Analog Inputs (Measurements) - Read Only
+      analog_inputs:
+        - name: voltage_phase_a
+          index: 0
+          data_type: Float
+          scale: 1.0
+          unit: "V"
+          description: "Phase A voltage"
+          
+        - name: voltage_phase_b
+          index: 1
+          data_type: Float
+          scale: 1.0
+          unit: "V"
+          description: "Phase B voltage"
+          
+        - name: voltage_phase_c
+          index: 2
+          data_type: Float
+          scale: 1.0
+          unit: "V"
+          description: "Phase C voltage"
+          
+        - name: current_phase_a
+          index: 10
+          data_type: Float
+          scale: 1.0
+          unit: "A"
+          description: "Phase A current"
+          
+        - name: current_phase_b
+          index: 11
+          data_type: Float
+          scale: 1.0
+          unit: "A"
+          description: "Phase B current"
+          
+        - name: current_phase_c
+          index: 12
+          data_type: Float
+          scale: 1.0
+          unit: "A"
+          description: "Phase C current"
+          
+        - name: active_power
+          index: 20
+          data_type: Float
+          scale: 1.0
+          unit: "kW"
+          description: "Total active power"
+          
+        - name: reactive_power
+          index: 21
+          data_type: Float
+          scale: 1.0
+          unit: "kVAR"
+          description: "Total reactive power"
+          
+        - name: frequency
+          index: 30
+          data_type: Float
+          scale: 1.0
+          unit: "Hz"
+          description: "System frequency"
+
+      # Analog Outputs (Setpoints) - Read/Write
+      analog_outputs:
+        - name: voltage_setpoint
+          index: 0
+          data_type: Float
+          scale: 1.0
+          unit: "V"
+          writable: true
+          description: "Voltage regulator setpoint"
+          
+        - name: var_setpoint
+          index: 1
+          data_type: Float
+          scale: 1.0
+          unit: "kVAR"
+          writable: true
+          description: "Reactive power setpoint"
+
+      # Counters (Accumulated Values) - Read Only
+      counters:
+        - name: energy_import
+          index: 0
+          scale: 0.001
+          unit: "kWh"
+          description: "Cumulative energy imported"
+          
+        - name: energy_export
+          index: 1
+          scale: 0.001
+          unit: "kWh"
+          description: "Cumulative energy exported"
+          
+        - name: breaker_operations
+          index: 10
+          scale: 1.0
+          unit: ""
+          description: "Number of breaker operations"
+
+  # Example: Second outstation
+  - id: substation_02
+    name: "Distribution Substation 02"
+    address: 20
+    poll_interval: 5s
+
+    points:
+      binary_inputs:
+        - name: feeder_breaker_status
+          index: 0
+          description: "Feeder breaker status"
+
+      analog_inputs:
+        - name: voltage
+          index: 0
+          data_type: Float
+          scale: 1.0
+          unit: "V"
+          description: "Line voltage"
+          
+        - name: current
+          index: 1
+          data_type: Float
+          scale: 1.0
+          unit: "A"
+          description: "Line current"
