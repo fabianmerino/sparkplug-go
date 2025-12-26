@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/dnp3"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/drivers"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/modbus"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/mqtt"
@@ -63,7 +64,7 @@ func main() {
 	factory := drivers.NewDriverFactory()
 	factory.Register("modbus", modbus.NewModbusDriver)
 	factory.Register("opcua", opcua.NewOPCUADriver)
-	// Future: factory.Register("dnp3", dnp3.NewDNP3Driver)
+	factory.Register("dnp3", dnp3.NewDNP3Driver)
 	// Future: factory.Register("s7", s7.NewS7Driver)
 	// Future: factory.Register("ethernetip", ethernetip.NewEtherNetIPDriver)
 
