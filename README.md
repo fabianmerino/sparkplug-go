@@ -1,11 +1,12 @@
 # Sparkplug Host Application
 
-Una aplicación para actuar como Primary Application Host de acuerdo con la especificación Sparkplug v3.0.
+Una aplicación para actuar como Primary Application Host y Edge Node según la especificación Sparkplug v3.0.
 
 ## Descripción
 
-Esta aplicación implementa un Primary Application Host según la especificación Sparkplug v3.0. Se encarga de:
+Esta aplicación implementa:
 
+### Host Application (Primary Application Host)
 - Suscribirse a los topics MQTT de Sparkplug
 - Procesar los mensajes BIRTH y DEATH de nodos y dispositivos
 - Almacenar y actualizar métricas de dispositivos
@@ -16,6 +17,17 @@ Esta aplicación implementa un Primary Application Host según la especificació
 - Persistir datos usando BBolt para mantener el estado entre reinicios
 - Marcar nodos y dispositivos como STALE si no se reciben actualizaciones
 - Solicitar rebirth a los nodos para recuperar el estado
+
+### Edge Node (Edge of Network Node)
+- Sistema extensible de drivers para múltiples protocolos industriales
+- Conversión de datos de protocolos industriales a Sparkplug B
+- Hot-reload de configuraciones sin reinicio
+- Soporte actual para:
+  - **Modbus** (TCP/RTU) - ✅ Implementado
+  - **OPC-UA** - ✅ Implementado
+  - **DNP3** - 📋 Planificado
+  - **Siemens S7** - 📋 Planificado
+  - **EtherNet/IP** - 📋 Planificado
 
 ## Arquitectura
 
@@ -30,21 +42,31 @@ La aplicación utiliza arquitectura hexagonal (puertos y adaptadores) para separ
 ```
 .
 ├── cmd
-│   └── sparkplug-host       # Punto de entrada de la aplicación
+│   ├── sparkplug-host       # Host Application (Primary)
+│   └── edge-node            # Edge Node Application
 ├── config                   # Archivos de configuración
+│   ├── config.yaml          # Configuración unificada
+│   ├── modbus_devices.yaml  # Configuración de dispositivos Modbus
+│   └── opcua_devices.yaml   # Configuración de dispositivos OPC-UA
 ├── data                     # Datos persistentes (BBolt)
+├── docs                     # Documentación
+│   └── DRIVER_ARCHITECTURE.md  # Guía de arquitectura de drivers
 ├── internal
 │   ├── config               # Manejo de configuración
 │   ├── core                 # Capa de dominio
 │   │   ├── domain           # Modelos de dominio
 │   │   └── ports            # Interfaces (puertos)
+│   │       └── drivers.go   # IndustrialDriver interface
 │   └── adapters             # Implementaciones de adaptadores
 │       ├── primary          # Adaptadores de entrada (API, WebSockets)
 │       │   ├── rest
 │       │   └── websocket
-│       └── secondary        # Adaptadores de salida (MQTT, repositorios)
-│           ├── mqtt
-│           └── storage      # Persistencia (BBolt y memoria)
+│       └── secondary        # Adaptadores de salida
+│           ├── mqtt         # Cliente MQTT para Sparkplug
+│           ├── storage      # Persistencia (BBolt y memoria)
+│           ├── drivers      # Factory pattern y hot-reload
+│           ├── modbus       # Driver Modbus
+│           └── opcua        # Driver OPC-UA
 └── go.mod                   # Dependencias Go
 ```
 
@@ -93,11 +115,44 @@ La aplicación se puede configurar de tres formas:
 
 ## Uso
 
-Ejecutar la aplicación:
+### Host Application
+
+Ejecutar el Host Application (Primary):
 
 ```bash
-./sparkplug-host
+.\build\sparkplug-host.exe
+# or
+make run
 ```
+
+### Edge Node
+
+Ejecutar el Edge Node con drivers configurados:
+
+```bash
+.\build\edge-node.exe
+```
+
+Para habilitar/deshabilitar Edge Node, editar `config/config.yaml`:
+
+```yaml
+edge_node:
+  enabled: true  # true para habilitar Edge Node
+  hot_reload: true
+  drivers:
+    - type: modbus
+      config_file: "config/modbus_devices.yaml"
+    - type: opcua
+      config_file: "config/opcua_devices.yaml"
+```
+
+### Desarrollo de Nuevos Drivers
+
+Ver [docs/DRIVER_ARCHITECTURE.md](docs/DRIVER_ARCHITECTURE.md) para una guía completa sobre:
+- Estructura de la arquitectura de drivers
+- Cómo implementar un nuevo protocolo
+- Patrones de configuración
+- Testing y debugging
 
 Para usar una configuración específica:
 
