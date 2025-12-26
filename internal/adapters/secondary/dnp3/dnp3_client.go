@@ -3,13 +3,18 @@ package dnp3
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
+	"net"
 	"sync"
 	"time"
+
+	"github.com/grid-x/serial"
 )
 
 // DNP3Client wraps DNP3 master functionality with connection management
-// NOTE: This is a stub implementation. A full DNP3 implementation would require
+// NOTE: This implementation handles TCP and Serial connections.
+// Full DNP3 protocol implementation (frame building, CRC, parsing) would require
 // a DNP3 library like github.com/automatak/dnp3 (C++ with Go bindings) or
 // implementing the DNP3 protocol stack from scratch.
 type DNP3Client struct {
@@ -21,6 +26,9 @@ type DNP3Client struct {
 	mu          sync.RWMutex
 	isConnected bool
 	timeout     time.Duration
+	// Connection handles
+	tcpConn    net.Conn     // TCP connection
+	serialPort io.ReadWriteCloser // Serial port connection
 }
 
 // OutstationState tracks the state of an outstation
@@ -63,15 +71,42 @@ func (c *DNP3Client) Connect() error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// TODO: Implement actual DNP3 connection
-	// For TCP: Open socket connection
-	// For Serial: Open serial port
-
 	log.Printf("DNP3Client: Connecting to %s (%s)", c.getConnectionString(), c.config.Type)
 
-	// Simulate connection
-	c.isConnected = true
+	var err error
 
+	switch c.config.Type {
+	case "tcp":
+		// Open TCP socket connection
+		c.tcpConn, err = net.DialTimeout("tcp", c.config.Address, c.timeout)
+		if err != nil {
+			return fmt.Errorf("failed to connect to TCP address %s: %w", c.config.Address, err)
+		}
+		log.Printf("DNP3Client: TCP connection established to %s", c.config.Address)
+
+	case "serial":
+		// Open serial port connection
+		config := &serial.Config{
+			Address:  c.config.SerialPort,
+			BaudRate: c.config.BaudRate,
+			DataBits: c.config.DataBits,
+			StopBits: c.config.StopBits,
+			Parity:   c.config.Parity,
+			Timeout:  c.timeout,
+		}
+
+		c.serialPort, err = serial.Open(config)
+		if err != nil {
+			return fmt.Errorf("failed to open serial port %s: %w", c.config.SerialPort, err)
+		}
+		log.Printf("DNP3Client: Serial connection established on %s at %d baud", 
+			c.config.SerialPort, c.config.BaudRate)
+
+	default:
+		return fmt.Errorf("unsupported connection type: %s", c.config.Type)
+	}
+
+	c.isConnected = true
 	log.Printf("DNP3Client: Connected as master address %d", c.masterAddr)
 	return nil
 }
@@ -83,6 +118,22 @@ func (c *DNP3Client) Disconnect() error {
 
 	if !c.isConnected {
 		return nil
+	}
+
+	// Close TCP connection if active
+	if c.tcpConn != nil {
+		if err := c.tcpConn.Close(); err != nil {
+			log.Printf("DNP3Client: Error closing TCP connection: %v", err)
+		}
+		c.tcpConn = nil
+	}
+
+	// Close serial port if active
+	if c.serialPort != nil {
+		if err := c.serialPort.Close(); err != nil {
+			log.Printf("DNP3Client: Error closing serial port: %v", err)
+		}
+		c.serialPort = nil
 	}
 
 	c.cancel()
