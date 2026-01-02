@@ -57,7 +57,7 @@ type EdgeNodeConfig struct {
 
 // DriverEntry represents a driver configuration entry
 type DriverEntry struct {
-	Type       string `mapstructure:"type" validate:"required,oneof=modbus opcua dnp3 s7 ethernetip"`
+	Type       string `mapstructure:"type" validate:"required,oneof=modbus opcua opcda dnp3 s7 ethernetip"`
 	ConfigFile string `mapstructure:"config_file" validate:"required"`
 }
 
