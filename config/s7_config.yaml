@@ -1,0 +1,116 @@
+s7:
+  # PLC Connection Configuration
+  plc:
+    name: "S7-1200"                    # Device name for Sparkplug
+    ip: "192.168.1.10"                 # PLC IP address
+    rack: 0                            # Rack number (usually 0)
+    slot: 1                            # Slot number (1 for S7-1200/1500, 2 for S7-300/400)
+    type: "S7-1200"                    # PLC type: S7-200, S7-300, S7-400, S7-1200, S7-1500
+    poll_interval: 1000                # Polling interval in milliseconds
+
+  # Data Blocks (DB) Configuration
+  data_blocks:
+    - name: "Temperature"
+      db_number: 1                     # DB1
+      offset: 0                        # Byte offset in DB
+      data_type: "float32"             # bool, int16, int32, uint16, uint32, float32, string
+      writable: false
+      description: "Process temperature sensor"
+
+    - name: "Pressure"
+      db_number: 1
+      offset: 4
+      data_type: "float32"
+      writable: false
+      description: "Process pressure sensor"
+
+    - name: "MotorSpeed"
+      db_number: 1
+      offset: 8
+      data_type: "int16"
+      writable: true
+      description: "Motor speed setpoint (RPM)"
+
+    - name: "ProductionCount"
+      db_number: 2
+      offset: 0
+      data_type: "uint32"
+      writable: false
+      description: "Total production counter"
+
+    - name: "BatchNumber"
+      db_number: 2
+      offset: 4
+      data_type: "string"
+      length: 20
+      writable: true
+      description: "Current batch identifier"
+
+    - name: "AlarmCode"
+      db_number: 3
+      offset: 0
+      data_type: "uint16"
+      writable: false
+      description: "Active alarm code"
+
+  # Digital Inputs Configuration
+  inputs:
+    - name: "StartButton"
+      address: "I0.0"                  # Input 0, Bit 0
+      data_type: "bool"
+      description: "Start button"
+
+    - name: "StopButton"
+      address: "I0.1"
+      data_type: "bool"
+      description: "Stop button"
+
+    - name: "EmergencyStop"
+      address: "I0.2"
+      data_type: "bool"
+      description: "Emergency stop button"
+
+    - name: "LimitSwitch1"
+      address: "I1.0"
+      data_type: "bool"
+      description: "Position limit switch 1"
+
+  # Digital Outputs Configuration
+  outputs:
+    - name: "MotorRun"
+      address: "Q0.0"                  # Output 0, Bit 0
+      data_type: "bool"
+      writable: true
+      description: "Motor run command"
+
+    - name: "AlarmLight"
+      address: "Q0.1"
+      data_type: "bool"
+      writable: true
+      description: "Alarm indicator light"
+
+    - name: "ValveOpen"
+      address: "Q0.2"
+      data_type: "bool"
+      writable: true
+      description: "Valve open command"
+
+  # Marker Memory Configuration
+  markers:
+    - name: "SystemReady"
+      address: "M0.0"                  # Marker 0, Bit 0
+      data_type: "bool"
+      writable: true
+      description: "System ready flag"
+
+    - name: "CycleActive"
+      address: "M0.1"
+      data_type: "bool"
+      writable: false
+      description: "Production cycle active"
+
+    - name: "ErrorFlags"
+      address: "MB10"                  # Marker Byte 10
+      data_type: "byte"
+      writable: false
+      description: "Error status flags"
