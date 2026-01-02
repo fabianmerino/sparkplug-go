@@ -14,6 +14,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/opcda"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/opcua"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/repository"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/s7"
 	"github.com/fabianmerino/sparkplug-go/internal/application"
 	"github.com/fabianmerino/sparkplug-go/internal/config"
 	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
@@ -67,7 +68,7 @@ func main() {
 	factory.Register("opcua", opcua.NewOPCUADriver)
 	factory.Register("opcda", opcda.NewOPCDADriver)
 	factory.Register("dnp3", dnp3.NewDNP3Driver)
-	// Future: factory.Register("s7", s7.NewS7Driver)
+	factory.Register("s7", s7.NewS7Driver)
 	// Future: factory.Register("ethernetip", ethernetip.NewEtherNetIPDriver)
 
 	// Create drivers from configuration
