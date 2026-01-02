@@ -1,0 +1,147 @@
+# OPC-DA Configuration for KEPServerEX
+# KEPServerEX is a popular industrial connectivity platform by PTC/Kepware
+
+server:
+  host: "localhost"  # Or remote machine name/IP
+  prog_id: "Kepware.KEPServerEX.V6"  # Use V5 or V6 depending on your version
+  update_rate: 500   # 500ms update rate for industrial applications
+
+groups:
+  # Production Line Group - High speed data
+  - name: "Production_Line_1"
+    id: "prod_line_1"
+    update_rate: 250   # Fast updates for critical data
+    dead_band: 0.5     # 0.5% dead band to reduce noise
+
+    tags:
+      # PLC Tags (Allen-Bradley example)
+      - name: "Line1_Running"
+        address: "Channel1.Device1.Line1_Running"
+        data_type: "boolean"
+        description: "Production line 1 running status"
+
+      - name: "Line1_Speed"
+        address: "Channel1.Device1.Line1_Speed"
+        data_type: "float32"
+        description: "Line speed in units/min"
+
+      - name: "Line1_Count"
+        address: "Channel1.Device1.Line1_ProductCount"
+        data_type: "uint32"
+        description: "Total product count"
+
+      - name: "Line1_Temperature"
+        address: "Channel1.Device1.Line1_Temperature"
+        data_type: "float32"
+        description: "Process temperature in °C"
+
+      - name: "Line1_Pressure"
+        address: "Channel1.Device1.Line1_Pressure"
+        data_type: "float32"
+        description: "Process pressure in PSI"
+
+  # Quality Monitoring Group - Medium speed
+  - name: "Quality_Metrics"
+    id: "quality_metrics"
+    update_rate: 1000
+    dead_band: 1.0
+
+    tags:
+      - name: "Defect_Count"
+        address: "Channel1.Device1.QA_DefectCount"
+        data_type: "uint32"
+        description: "Number of defects detected"
+
+      - name: "Quality_Score"
+        address: "Channel1.Device1.QA_QualityScore"
+        data_type: "float32"
+        description: "Overall quality score (0-100)"
+
+      - name: "Inspection_Status"
+        address: "Channel1.Device1.QA_InspectionActive"
+        data_type: "boolean"
+        description: "Quality inspection active"
+
+  # Control Setpoints Group - Writable tags
+  - name: "Control_Setpoints"
+    id: "control_setpoints"
+    update_rate: 2000
+    dead_band: 0.0
+
+    tags:
+      - name: "Speed_Setpoint"
+        address: "Channel1.Device1.SP_LineSpeed"
+        data_type: "float32"
+        description: "Speed setpoint in units/min"
+        writable: true
+
+      - name: "Temperature_Setpoint"
+        address: "Channel1.Device1.SP_Temperature"
+        data_type: "float32"
+        description: "Temperature setpoint in °C"
+        writable: true
+
+      - name: "Enable_Auto_Mode"
+        address: "Channel1.Device1.SP_AutoMode"
+        data_type: "boolean"
+        description: "Enable automatic control mode"
+        writable: true
+
+  # Energy Monitoring Group - Slow updates
+  - name: "Energy_Monitoring"
+    id: "energy_mon"
+    update_rate: 5000  # Every 5 seconds
+    dead_band: 2.0
+
+    tags:
+      - name: "Total_Power"
+        address: "Channel1.Device1.Energy_TotalPower"
+        data_type: "float32"
+        description: "Total power consumption in kW"
+
+      - name: "Current_Phase_A"
+        address: "Channel1.Device1.Energy_Current_A"
+        data_type: "float32"
+        description: "Current phase A in Amps"
+
+      - name: "Current_Phase_B"
+        address: "Channel1.Device1.Energy_Current_B"
+        data_type: "float32"
+        description: "Current phase B in Amps"
+
+      - name: "Current_Phase_C"
+        address: "Channel1.Device1.Energy_Current_C"
+        data_type: "float32"
+        description: "Current phase C in Amps"
+
+      - name: "Power_Factor"
+        address: "Channel1.Device1.Energy_PowerFactor"
+        data_type: "float32"
+        description: "Power factor"
+
+  # Alarms and Events Group
+  - name: "Alarms"
+    id: "alarms_events"
+    update_rate: 100   # Very fast for alarms
+    dead_band: 0.0
+
+    tags:
+      - name: "Emergency_Stop"
+        address: "Channel1.Device1.Alarm_EmergencyStop"
+        data_type: "boolean"
+        description: "Emergency stop activated"
+
+      - name: "High_Temperature_Alarm"
+        address: "Channel1.Device1.Alarm_HighTemp"
+        data_type: "boolean"
+        description: "High temperature alarm"
+
+      - name: "Low_Pressure_Alarm"
+        address: "Channel1.Device1.Alarm_LowPressure"
+        data_type: "boolean"
+        description: "Low pressure alarm"
+
+      - name: "Motor_Fault"
+        address: "Channel1.Device1.Alarm_MotorFault"
+        data_type: "boolean"
+        description: "Motor fault detected"
