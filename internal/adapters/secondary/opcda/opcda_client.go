@@ -35,7 +35,7 @@ type OPCDAGroupWrapper struct {
 type DataChangeEvent struct {
 	GroupID      string
 	Tag          string
-	Value        interface{}
+	Value        any
 	Quality      uint16
 	Timestamp    time.Time
 	ClientHandle int32
