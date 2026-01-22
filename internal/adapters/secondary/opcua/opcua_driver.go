@@ -290,6 +290,11 @@ func (d *OPCUADriver) readDevice(device OPCUADevice) []ports.MetricPayload {
 			}
 		}
 
+		// Get timestamp from DataValue if available
+		if !result.SourceTimestamp.IsZero() {
+			timestamp = result.SourceTimestamp
+		}
+
 		metrics = append(metrics, ports.MetricPayload{
 			Name:      node.Name,
 			DataType:  string(convertOPCUADataType(node.DataType)),

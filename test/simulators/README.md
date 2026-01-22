@@ -120,7 +120,7 @@ Deberías ver mensajes cada 2-5 segundos con métricas actualizadas.
 ### Modbus
 Los siguientes registros deberían aparecer en DDATA:
 - `coil01-08`: Boolean
-- `di01-08`: Boolean  
+- `di01-08`: Boolean
 - `input_reg01` a `input_reg14`: Numeric values
 - `holding_reg01` a `holding_reg14`: Numeric values
 
@@ -145,7 +145,7 @@ ModbusDriver: Configuration reloaded successfully
 ✓ Verificar que `modbus_server.py` esté ejecutándose
 ✓ Verificar puerto 5020 disponible: `netstat -an | findstr 5020`
 
-### Error: "Failed to connect to OPC-UA server"  
+### Error: "Failed to connect to OPC-UA server"
 ✓ Verificar que `opcua_server.py` esté ejecutándose
 ✓ Verificar endpoint correcto en config
 ✓ Verificar puerto 49320 disponible
@@ -177,7 +177,7 @@ ModbusDriver: Configuration reloaded successfully
 - Permite explorar el address space del servidor OPC-UA
 - Útil para verificar node IDs y namespaces
 
-### ModScan (Modbus Client)  
+### ModScan (Modbus Client)
 - Windows: https://www.modscan.com/
 - Permite leer/escribir registros Modbus manualmente
 - Útil para verificar que el simulador funciona
