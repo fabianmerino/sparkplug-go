@@ -15,6 +15,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/opcua"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/repository"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/s7"
+	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/internal/application"
 	"github.com/fabianmerino/sparkplug-go/internal/config"
 	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
@@ -55,12 +56,32 @@ func main() {
 	}
 
 	// Create Edge Node service
-	edgeNodeService := application.NewEdgeNodeService(
+	var edgeNodeService ports.EdgeNodeService = application.NewEdgeNodeService(
 		edgeNodeClient,
 		nodeRepo,
 		deviceRepo,
 		metricRepo,
 	)
+
+	// Wrap with store & forward buffering if enabled
+	if cfg.EdgeNode.StoreForward.Enabled {
+		buffer, err := storage.NewBBoltMetricBuffer(
+			cfg.EdgeNode.StoreForward.Path,
+			cfg.EdgeNode.StoreForward.MaxMessages,
+		)
+		if err != nil {
+			log.Fatalf("Failed to open store & forward buffer: %v", err)
+		}
+		defer buffer.Close()
+
+		edgeNodeService = application.NewStoreForwardService(
+			edgeNodeService,
+			buffer,
+			cfg.EdgeNode.StoreForward.FlushInterval,
+		)
+		log.Printf("Store & forward enabled (buffer: %s, max %d messages)",
+			cfg.EdgeNode.StoreForward.Path, cfg.EdgeNode.StoreForward.MaxMessages)
+	}
 
 	// Create driver factory and register driver types
 	factory := drivers.NewDriverFactory()

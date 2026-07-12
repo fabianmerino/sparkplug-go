@@ -50,9 +50,20 @@ type SparkplugConfig struct {
 
 // EdgeNodeConfig holds configuration for Edge Node operation
 type EdgeNodeConfig struct {
-	Enabled   bool          `mapstructure:"enabled" validate:"required"`
-	HotReload bool          `mapstructure:"hot_reload"`
-	Drivers   []DriverEntry `mapstructure:"drivers" validate:"dive"`
+	Enabled      bool               `mapstructure:"enabled" validate:"required"`
+	HotReload    bool               `mapstructure:"hot_reload"`
+	Drivers      []DriverEntry      `mapstructure:"drivers" validate:"dive"`
+	StoreForward StoreForwardConfig `mapstructure:"store_forward"`
+}
+
+// StoreForwardConfig holds the Edge Node store & forward buffer settings.
+// When enabled, DDATA publications that cannot reach the broker are queued
+// on disk and replayed in order after reconnection.
+type StoreForwardConfig struct {
+	Enabled       bool          `mapstructure:"enabled"`
+	Path          string        `mapstructure:"path"`
+	MaxMessages   int           `mapstructure:"max_messages"`
+	FlushInterval time.Duration `mapstructure:"flush_interval"`
 }
 
 // DriverEntry represents a driver configuration entry
@@ -91,6 +102,9 @@ func LoadConfig() (*Config, error) {
 	viper.BindEnv("sparkplug.edge_node_id", "SPARKPLUG_EDGE_NODE_ID")
 	viper.BindEnv("sparkplug.host_app_id", "SPARKPLUG_HOST_APP_ID") // <-- Add binding
 	viper.BindEnv("sparkplug.auto-discoverable", "SPARKPLUG_AUTO_DISCOVERABLE")
+	viper.BindEnv("edge_node.store_forward.enabled", "SPARKPLUG_STORE_FORWARD_ENABLED")
+	viper.BindEnv("edge_node.store_forward.path", "SPARKPLUG_STORE_FORWARD_PATH")
+	viper.BindEnv("edge_node.store_forward.max_messages", "SPARKPLUG_STORE_FORWARD_MAX_MESSAGES")
 
 	// Read configuration file
 	if err := viper.ReadInConfig(); err != nil {
@@ -149,6 +163,12 @@ func setDefaults() {
 	// Edge Node defaults
 	viper.SetDefault("edge_node.enabled", false)
 	viper.SetDefault("edge_node.hot_reload", false)
+
+	// Store & forward defaults
+	viper.SetDefault("edge_node.store_forward.enabled", false)
+	viper.SetDefault("edge_node.store_forward.path", "data/edge_buffer.db")
+	viper.SetDefault("edge_node.store_forward.max_messages", 100000)
+	viper.SetDefault("edge_node.store_forward.flush_interval", "5s")
 }
 
 // generateDefaultConfigFile creates a default configuration file
