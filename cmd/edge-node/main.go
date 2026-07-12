@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/mqtt"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/repository"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/application"
@@ -14,7 +15,6 @@ import (
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/dnp3"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/drivers"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/modbus"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/mqtt"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/opcda"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/opcua"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/s7"

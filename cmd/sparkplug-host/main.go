@@ -10,12 +10,12 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/mqtt"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/core/config"
 	resthandler "github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest/gin"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/websocket"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/mqtt"
 	"github.com/gin-gonic/gin"
 )
 

@@ -18,7 +18,7 @@
 syntax = "proto2";
 
 // Go package path
-option go_package = "github.com/fabianmerino/sparkplug-go/internal/shared/mqtt/protobuf";
+option go_package = "github.com/fabianmerino/sparkplug-go/core/shared/mqtt/protobuf";
 
 enum DataType {
     // Indexes of Data Types
