@@ -14,7 +14,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/websocket"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/mqtt"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
-	"github.com/fabianmerino/sparkplug-go/internal/application"
+	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/internal/config"
 	"github.com/gin-gonic/gin"
 )

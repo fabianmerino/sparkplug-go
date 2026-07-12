@@ -41,8 +41,8 @@ cmd/                    → Entry points: sparkplug-host (Primary Host), edge-no
 core/
   domain/               → Domain models: Node, Device, Metric (status ONLINE/OFFLINE/STALE), Config
   ports/                → Interfaces: repositories, ApplicationService, SparkplugService, IndustrialDriver
-internal/
   application/          → Use case implementations
+internal/
   adapters/
     primary/            → Inbound: REST (Gin), WebSocket (real-time updates)
     secondary/          → Outbound: mqtt, storage (BBolt/memory), drivers (factory + hot-reload),
@@ -74,7 +74,7 @@ Storage factory (`internal/adapters/secondary/storage/repository_factory.go`) se
 
 ### Store & forward
 
-When `edge_node.store_forward.enabled` is set, `StoreForwardService` ([store_forward_service.go](internal/application/store_forward_service.go)) decorates the Edge Node service: DDATA that can't reach the broker is queued in a BBolt-backed FIFO ([bbolt_metric_buffer.go](internal/adapters/secondary/storage/bbolt_metric_buffer.go), port `ports.MetricBuffer`) and replayed in order after reconnection, preserving metric timestamps. New data queues behind any pending backlog so ordering is never violated.
+When `edge_node.store_forward.enabled` is set, `StoreForwardService` ([store_forward_service.go](core/application/store_forward_service.go)) decorates the Edge Node service: DDATA that can't reach the broker is queued in a BBolt-backed FIFO ([bbolt_metric_buffer.go](internal/adapters/secondary/storage/bbolt_metric_buffer.go), port `ports.MetricBuffer`) and replayed in order after reconnection, preserving metric timestamps. New data queues behind any pending backlog so ordering is never violated.
 
 ### Driver status
 

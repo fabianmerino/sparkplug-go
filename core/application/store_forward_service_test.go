@@ -2,12 +2,10 @@ package application
 
 import (
 	"errors"
-	"path/filepath"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
 	"github.com/stretchr/testify/assert"
@@ -51,11 +49,11 @@ func (f *fakeEdgeNode) PublishDeviceData(deviceID string, metrics []ports.Metric
 	return nil
 }
 
-func (f *fakeEdgeNode) Connect() error                { return nil }
-func (f *fakeEdgeNode) Disconnect() error             { return nil }
-func (f *fakeEdgeNode) PublishNodeBirth() error       { return nil }
-func (f *fakeEdgeNode) PublishNodeDeath() error       { return nil }
-func (f *fakeEdgeNode) PublishDeviceDeath(string) error { return nil }
+func (f *fakeEdgeNode) Connect() error                                        { return nil }
+func (f *fakeEdgeNode) Disconnect() error                                     { return nil }
+func (f *fakeEdgeNode) PublishNodeBirth() error                               { return nil }
+func (f *fakeEdgeNode) PublishNodeDeath() error                               { return nil }
+func (f *fakeEdgeNode) PublishDeviceDeath(string) error                       { return nil }
 func (f *fakeEdgeNode) PublishDeviceBirth(string, []ports.MetricPayload) error { return nil }
 func (f *fakeEdgeNode) RegisterMetricHandler(func(string, string, string, domain.MetricDataType, any) error) {
 }
@@ -64,13 +62,64 @@ func (f *fakeEdgeNode) AddDevice(string) error                                  
 func (f *fakeEdgeNode) RemoveDevice(string) error                                         { return nil }
 func (f *fakeEdgeNode) Connected() <-chan struct{}                                        { return nil }
 
-func newTestBuffer(t *testing.T, maxMessages int) *storage.BBoltMetricBuffer {
-	t.Helper()
-	buffer, err := storage.NewBBoltMetricBuffer(filepath.Join(t.TempDir(), "buffer.db"), maxMessages)
-	require.NoError(t, err)
-	t.Cleanup(func() { buffer.Close() })
-	return buffer
+// fakeMetricBuffer is an in-memory ports.MetricBuffer used to exercise
+// StoreForwardService's ordering/offline behavior without depending on a
+// concrete storage adapter.
+type fakeMetricBuffer struct {
+	ports.Sealed
+	mu      sync.Mutex
+	entries []ports.BufferedMetrics
+	nextKey uint64
 }
+
+func (b *fakeMetricBuffer) Enqueue(deviceID string, metrics []ports.MetricPayload) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.nextKey++
+	b.entries = append(b.entries, ports.BufferedMetrics{
+		Key:      b.nextKey,
+		DeviceID: deviceID,
+		Metrics:  metrics,
+		QueuedAt: time.Now(),
+	})
+	return nil
+}
+
+func (b *fakeMetricBuffer) Peek(limit int) ([]ports.BufferedMetrics, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if limit > len(b.entries) {
+		limit = len(b.entries)
+	}
+	out := make([]ports.BufferedMetrics, limit)
+	copy(out, b.entries[:limit])
+	return out, nil
+}
+
+func (b *fakeMetricBuffer) Remove(keys []uint64) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	remove := make(map[uint64]bool, len(keys))
+	for _, k := range keys {
+		remove[k] = true
+	}
+	kept := b.entries[:0]
+	for _, entry := range b.entries {
+		if !remove[entry.Key] {
+			kept = append(kept, entry)
+		}
+	}
+	b.entries = kept
+	return nil
+}
+
+func (b *fakeMetricBuffer) Len() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return len(b.entries)
+}
+
+func (b *fakeMetricBuffer) Close() error { return nil }
 
 func testMetrics(name string, value float64) []ports.MetricPayload {
 	return []ports.MetricPayload{{
@@ -81,68 +130,9 @@ func testMetrics(name string, value float64) []ports.MetricPayload {
 	}}
 }
 
-func TestBBoltMetricBuffer_FIFO(t *testing.T) {
-	buffer := newTestBuffer(t, 0)
-
-	require.NoError(t, buffer.Enqueue("dev1", testMetrics("m", 1)))
-	require.NoError(t, buffer.Enqueue("dev2", testMetrics("m", 2)))
-	require.NoError(t, buffer.Enqueue("dev3", testMetrics("m", 3)))
-	assert.Equal(t, 3, buffer.Len())
-
-	entries, err := buffer.Peek(10)
-	require.NoError(t, err)
-	require.Len(t, entries, 3)
-	assert.Equal(t, "dev1", entries[0].DeviceID)
-	assert.Equal(t, "dev2", entries[1].DeviceID)
-	assert.Equal(t, "dev3", entries[2].DeviceID)
-
-	require.NoError(t, buffer.Remove([]uint64{entries[0].Key, entries[1].Key}))
-	assert.Equal(t, 1, buffer.Len())
-
-	entries, err = buffer.Peek(10)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, "dev3", entries[0].DeviceID)
-}
-
-func TestBBoltMetricBuffer_DropsOldestWhenFull(t *testing.T) {
-	buffer := newTestBuffer(t, 2)
-
-	require.NoError(t, buffer.Enqueue("dev1", testMetrics("m", 1)))
-	require.NoError(t, buffer.Enqueue("dev2", testMetrics("m", 2)))
-	require.NoError(t, buffer.Enqueue("dev3", testMetrics("m", 3)))
-
-	assert.Equal(t, 2, buffer.Len())
-
-	entries, err := buffer.Peek(10)
-	require.NoError(t, err)
-	require.Len(t, entries, 2)
-	assert.Equal(t, "dev2", entries[0].DeviceID)
-	assert.Equal(t, "dev3", entries[1].DeviceID)
-}
-
-func TestBBoltMetricBuffer_SurvivesReopen(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "buffer.db")
-
-	buffer, err := storage.NewBBoltMetricBuffer(path, 0)
-	require.NoError(t, err)
-	require.NoError(t, buffer.Enqueue("dev1", testMetrics("m", 1)))
-	require.NoError(t, buffer.Close())
-
-	reopened, err := storage.NewBBoltMetricBuffer(path, 0)
-	require.NoError(t, err)
-	defer reopened.Close()
-
-	assert.Equal(t, 1, reopened.Len())
-	entries, err := reopened.Peek(10)
-	require.NoError(t, err)
-	require.Len(t, entries, 1)
-	assert.Equal(t, "dev1", entries[0].DeviceID)
-}
-
 func TestStoreForward_DirectPublishWhenOnline(t *testing.T) {
 	inner := &fakeEdgeNode{}
-	buffer := newTestBuffer(t, 0)
+	buffer := &fakeMetricBuffer{}
 
 	service := NewStoreForwardService(inner, buffer, time.Hour) // flusher effectively idle
 	defer service.Disconnect()
@@ -155,7 +145,7 @@ func TestStoreForward_DirectPublishWhenOnline(t *testing.T) {
 
 func TestStoreForward_BuffersWhileOfflineAndFlushesInOrder(t *testing.T) {
 	inner := &fakeEdgeNode{}
-	buffer := newTestBuffer(t, 0)
+	buffer := &fakeMetricBuffer{}
 
 	service := NewStoreForwardService(inner, buffer, 50*time.Millisecond)
 	defer service.Disconnect()
@@ -184,7 +174,7 @@ func TestStoreForward_BuffersWhileOfflineAndFlushesInOrder(t *testing.T) {
 
 func TestStoreForward_NewDataQueuesBehindBacklog(t *testing.T) {
 	inner := &fakeEdgeNode{}
-	buffer := newTestBuffer(t, 0)
+	buffer := &fakeMetricBuffer{}
 
 	service := NewStoreForwardService(inner, buffer, time.Hour) // manual control
 	defer service.Disconnect()

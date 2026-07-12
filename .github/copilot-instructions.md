@@ -11,10 +11,10 @@ internal/
   core/
     domain/             → Domain models: Node, Device, Metric (with statuses)
     ports/              → Interfaces: repositories, services (ApplicationService, SparkplugService)
+    application/        → Use case implementations
   adapters/
     primary/            → Inbound: REST (Gin), WebSocket (real-time updates)
     secondary/          → Outbound: MQTT (paho.golang/autopaho), Storage (BBolt/memory), Modbus
-  application/          → Use case implementations
   config/               → Viper-based configuration
   shared/mqtt/protobuf/ → Sparkplug B protobuf definitions and helpers
 ```
@@ -127,6 +127,6 @@ type mockAppService struct{ mock.Mock }
 - [sparkplug_client.go](internal/adapters/secondary/mqtt/sparkplug_client.go) - Main MQTT handler, message routing
 - [edge_node_client.go](internal/adapters/secondary/mqtt/edge_node_client.go) - Edge Node MQTT client implementation
 - [modbus_client.go](internal/adapters/secondary/modbus/modbus_client.go) - Modbus TCP/RTU communication
-- [application_service_impl.go](internal/application/application_service_impl.go) - Core business logic
+- [application_service_impl.go](core/application/application_service_impl.go) - Core business logic
 - [bbolt_repository.go](internal/adapters/secondary/storage/bbolt_repository.go) - Persistent storage with caching
 - [protobuf/sparkplug_b.go](internal/shared/mqtt/protobuf/sparkplug_b.go) - Metric conversion helpers

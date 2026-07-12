@@ -9,7 +9,7 @@ import (
 
 	restgofr "github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest/gofr"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
-	"github.com/fabianmerino/sparkplug-go/internal/application"
+	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/internal/config"
 	"gofr.dev/pkg/gofr"
 )
