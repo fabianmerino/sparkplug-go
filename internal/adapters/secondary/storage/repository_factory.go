@@ -4,7 +4,7 @@ import (
 	"fmt"
 
 	"github.com/fabianmerino/sparkplug-go/internal/config"
-	"github.com/fabianmerino/sparkplug-go/internal/core/domain" // agregado para usar domain en adaptadores
+	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
 	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 
 	// Importar el paquete que contiene los repositorios en memoria
@@ -57,6 +57,21 @@ func (f *RepositoryFactory) CreateRepositories() (ports.NodeRepository, ports.De
 
 	default:
 		return nil, nil, nil, fmt.Errorf("unsupported storage type: %s", f.config.Storage.Type)
+	}
+}
+
+// CreateConfigRepository creates and returns a configuration repository
+func (f *RepositoryFactory) CreateConfigRepository() (ports.ConfigRepository, error) {
+	switch f.config.Storage.Type {
+	case "bbolt":
+		// Create BBolt configuration repository
+		return NewBoltConfigRepository(f.config.Storage.Path)
+	case "memory":
+		// For memory storage, we'll use a simple in-memory implementation
+		// This would need to be implemented separately
+		return nil, fmt.Errorf("memory config repository not yet implemented")
+	default:
+		return nil, fmt.Errorf("unsupported storage type for config: %s", f.config.Storage.Type)
 	}
 }
 
@@ -127,12 +142,12 @@ func (a *BoltMetricRepositoryAdapter) FindByID(id string) (*domain.Metric, error
 	return a.repo.FindMetricByID(id)
 }
 
-func (a *BoltMetricRepositoryAdapter) FindByNodeID(nodeID string) ([]*domain.Metric, error) {
-	return a.repo.FindMetricsByNodeID(nodeID)
-}
-
 func (a *BoltMetricRepositoryAdapter) FindByDeviceID(deviceID string) ([]*domain.Metric, error) {
 	return a.repo.FindMetricsByDeviceID(deviceID)
+}
+
+func (a *BoltMetricRepositoryAdapter) FindByNodeID(nodeID string) ([]*domain.Metric, error) {
+	return a.repo.FindMetricsByNodeID(nodeID)
 }
 
 func (a *BoltMetricRepositoryAdapter) FindByName(deviceID, name string) (*domain.Metric, error) {
