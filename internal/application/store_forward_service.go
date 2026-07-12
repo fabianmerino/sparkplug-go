@@ -5,7 +5,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 const flushBatchSize = 100

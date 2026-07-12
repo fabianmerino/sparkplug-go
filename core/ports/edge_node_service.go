@@ -1,7 +1,7 @@
 package ports
 
 import (
-	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
 )
 
 // EdgeNodeService define la interfaz para las operaciones de un Edge Node de Sparkplug

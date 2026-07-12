@@ -6,7 +6,7 @@ package opcda
 import (
 	"errors"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 func NewOPCDADriver(configPath string) (ports.IndustrialDriver, error) {

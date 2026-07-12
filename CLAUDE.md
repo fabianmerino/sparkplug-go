@@ -34,13 +34,14 @@ go test -v -run TestName ./internal/adapters/primary/rest/gin/
 
 ## Architecture
 
-Hexagonal (ports and adapters). Interfaces live in `internal/core/ports/`, implementations in `internal/adapters/`.
+Hexagonal (ports and adapters). Interfaces live in `core/ports/`, implementations in `internal/adapters/`.
 
 ```
 cmd/                    → Entry points: sparkplug-host (Primary Host), edge-node (EoN), config-server
+core/
+  domain/               → Domain models: Node, Device, Metric (status ONLINE/OFFLINE/STALE), Config
+  ports/                → Interfaces: repositories, ApplicationService, SparkplugService, IndustrialDriver
 internal/
-  core/domain/          → Domain models: Node, Device, Metric (status ONLINE/OFFLINE/STALE), Config
-  core/ports/           → Interfaces: repositories, ApplicationService, SparkplugService, IndustrialDriver
   application/          → Use case implementations
   adapters/
     primary/            → Inbound: REST (Gin), WebSocket (real-time updates)

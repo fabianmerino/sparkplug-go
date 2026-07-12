@@ -15,7 +15,7 @@ import (
 
 	"maps"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 	"github.com/grid-x/modbus"
 )
 

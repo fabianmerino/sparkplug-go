@@ -18,7 +18,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/internal/application"
 	"github.com/fabianmerino/sparkplug-go/internal/config"
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 func main() {

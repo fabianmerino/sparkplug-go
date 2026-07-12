@@ -4,8 +4,8 @@ import (
 	"fmt"
 
 	"github.com/fabianmerino/sparkplug-go/internal/config"
-	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 
 	// Importar el paquete que contiene los repositorios en memoria
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/repository"

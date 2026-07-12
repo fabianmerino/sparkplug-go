@@ -4,8 +4,8 @@ import (
 	"errors"
 	"sync"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 // MemoryDeviceRepository implements the DeviceRepository interface using an in-memory map

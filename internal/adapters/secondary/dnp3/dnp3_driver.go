@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 // pointCategory groups DNP3 object groups into the categories used by the

@@ -1,6 +1,6 @@
 package ports
 
-import "github.com/fabianmerino/sparkplug-go/internal/core/domain"
+import "github.com/fabianmerino/sparkplug-go/core/domain"
 
 // ApplicationService defines the main use cases of the application.
 type ApplicationService interface {

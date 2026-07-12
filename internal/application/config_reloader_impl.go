@@ -8,7 +8,7 @@ import (
 	"time"
 
 	"github.com/fabianmerino/sparkplug-go/internal/config"
-	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
 )
 
 // ConfigReloaderImpl implements ConfigReloader interface

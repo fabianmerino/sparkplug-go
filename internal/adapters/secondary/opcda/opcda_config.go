@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 	"gopkg.in/yaml.v3"
 )
 

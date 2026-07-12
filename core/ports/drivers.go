@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
 )
 
 // IndustrialDriver defines the interface for industrial protocol drivers

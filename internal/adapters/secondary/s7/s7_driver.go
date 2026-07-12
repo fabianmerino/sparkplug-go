@@ -6,7 +6,7 @@ import (
 	"log"
 	"sync"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 // S7Driver implements the IndustrialDriver interface for Siemens S7 PLCs

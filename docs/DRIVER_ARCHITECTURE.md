@@ -8,7 +8,7 @@ The Sparkplug Host App uses an extensible driver architecture to support multipl
 
 ### Core Components
 
-1. **IndustrialDriver Interface** ([ports/drivers.go](../internal/core/ports/drivers.go))
+1. **IndustrialDriver Interface** ([ports/drivers.go](../core/ports/drivers.go))
    - Defines the contract that all protocol drivers must implement
    - Provides lifecycle management (Init, Start, Stop)
    - Supports data collection and command execution
@@ -483,7 +483,7 @@ Check:
 
 ## References
 
-- [IndustrialDriver Interface](../internal/core/ports/drivers.go)
+- [IndustrialDriver Interface](../core/ports/drivers.go)
 - [Modbus Driver Implementation](../internal/adapters/secondary/modbus/modbus_driver.go)
 - [Factory Pattern](../internal/adapters/secondary/drivers/factory.go)
 - [Configuration Schema](../internal/config/config.go)

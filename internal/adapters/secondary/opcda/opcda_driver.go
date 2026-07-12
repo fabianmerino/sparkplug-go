@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 // OPCDADriver implements the IndustrialDriver interface for OPC-DA protocol

@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
-	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 	"go.etcd.io/bbolt"
 )
 

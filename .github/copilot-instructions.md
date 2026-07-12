@@ -45,7 +45,7 @@ The `cmd/edge-node` application acts as a Sparkplug B Edge of Network (EoN) Node
 ### Code Style
 - **Language**: Go 1.24+, comments in English (some Spanish legacy exists)
 - **Naming**: camelCase variables, PascalCase structs, snake_case JSON keys
-- **Interfaces**: Defined in `internal/core/ports/`, implemented in adapters
+- **Interfaces**: Defined in `core/ports/`, implemented in adapters
 - **DTOs**: REST layer uses separate DTOs ([gin/dto.go](internal/adapters/primary/rest/gin/dto.go), [gofr/config_handler.go](internal/adapters/primary/rest/gofr/config_handler.go)) mapped from domain models
 
 ### Domain Model Patterns
