@@ -7,7 +7,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/config"
+	"github.com/fabianmerino/sparkplug-go/core/config"
 	"github.com/fabianmerino/sparkplug-go/core/domain"
 )
 

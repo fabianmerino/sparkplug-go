@@ -3,12 +3,12 @@ package storage
 import (
 	"fmt"
 
-	"github.com/fabianmerino/sparkplug-go/internal/config"
+	"github.com/fabianmerino/sparkplug-go/core/config"
 	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
 
-	// Importar el paquete que contiene los repositorios en memoria
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/repository"
+	// Package containing the in-memory repositories
+	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/repository"
 )
 
 // RepositoryFactory creates and returns repositories based on configuration

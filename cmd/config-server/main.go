@@ -7,10 +7,10 @@ import (
 	"syscall"
 	"time"
 
-	restgofr "github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest/gofr"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
+	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/application"
-	"github.com/fabianmerino/sparkplug-go/internal/config"
+	"github.com/fabianmerino/sparkplug-go/core/config"
+	restgofr "github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest/gofr"
 	"gofr.dev/pkg/gofr"
 )
 
