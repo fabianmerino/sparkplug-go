@@ -13,7 +13,7 @@ import (
 
 // ConfigReloaderImpl implements ConfigReloader interface
 type ConfigReloaderImpl struct {
-	config          *config.Config
+	config          *config.ConfigBase
 	configService   ConfigService
 	mqttReloader    MQTTReloader
 	storageReloader StorageReloader
@@ -39,7 +39,7 @@ type ServerReloader interface {
 }
 
 // NewConfigReloader creates a new ConfigReloaderImpl
-func NewConfigReloader(config *config.Config, configService ConfigService) *ConfigReloaderImpl {
+func NewConfigReloader(config *config.ConfigBase, configService ConfigService) *ConfigReloaderImpl {
 	return &ConfigReloaderImpl{
 		config:        config,
 		configService: configService,
@@ -361,7 +361,7 @@ func (r *ConfigReloaderImpl) reloadSparkplugConfig(keys []string) error {
 }
 
 // GetCurrentConfig returns the current configuration
-func (r *ConfigReloaderImpl) GetCurrentConfig() *config.Config {
+func (r *ConfigReloaderImpl) GetCurrentConfig() *config.ConfigBase {
 	return r.config
 }
 

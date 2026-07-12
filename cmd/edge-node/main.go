@@ -22,8 +22,8 @@ import (
 )
 
 func main() {
-	// Load unified configuration
-	cfg, err := config.LoadConfig()
+	// Load configuration (shared base + Edge Node extension)
+	cfg, err := config.LoadEdgeNodeConfig()
 	if err != nil {
 		log.Fatalf("Failed to load configuration: %v", err)
 	}

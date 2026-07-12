@@ -9,13 +9,20 @@ import (
 	"github.com/spf13/viper"
 )
 
-// Config struct holds all the configuration for the application
-type Config struct {
+// ConfigBase holds the configuration shared by every service: sparkplug-host,
+// edge-node, and config-server.
+type ConfigBase struct {
 	Server    ServerConfig    `mapstructure:"server"`
 	MQTT      MQTTConfig      `mapstructure:"mqtt"`
 	Storage   StorageConfig   `mapstructure:"storage"`
 	Sparkplug SparkplugConfig `mapstructure:"sparkplug"`
-	EdgeNode  EdgeNodeConfig  `mapstructure:"edge_node"`
+}
+
+// Config is the full configuration used by the Edge Node service: the shared
+// base plus the Edge Node extension (drivers, store & forward).
+type Config struct {
+	ConfigBase `mapstructure:",squash"`
+	EdgeNode   EdgeNodeConfig `mapstructure:"edge_node"`
 }
 
 // ServerConfig holds the configuration for the HTTP server
@@ -72,8 +79,49 @@ type DriverEntry struct {
 	ConfigFile string `mapstructure:"config_file" validate:"required"`
 }
 
-// LoadConfig loads the application configuration from a file and environment variables
-func LoadConfig() (*Config, error) {
+// LoadConfig loads the configuration shared by every service (server, mqtt,
+// storage, sparkplug) from a file and environment variables. Use this for
+// sparkplug-host and config-server, which never need the Edge Node extension.
+func LoadConfig() (*ConfigBase, error) {
+	if err := readViperConfig(); err != nil {
+		return nil, err
+	}
+
+	base := &ConfigBase{}
+	if err := viper.Unmarshal(base); err != nil {
+		return nil, fmt.Errorf("unable to decode into struct: %w", err)
+	}
+
+	if err := validator.New().Struct(base); err != nil {
+		return nil, fmt.Errorf("configuration validation failed: %w", err)
+	}
+
+	return base, nil
+}
+
+// LoadEdgeNodeConfig loads the shared configuration plus the Edge Node
+// extension (drivers, store & forward), validating edge_node.drivers[].type.
+// Use this for edge-node only.
+func LoadEdgeNodeConfig() (*Config, error) {
+	if err := readViperConfig(); err != nil {
+		return nil, err
+	}
+
+	full := &Config{}
+	if err := viper.Unmarshal(full); err != nil {
+		return nil, fmt.Errorf("unable to decode into struct: %w", err)
+	}
+
+	if err := validator.New().Struct(full); err != nil {
+		return nil, fmt.Errorf("configuration validation failed: %w", err)
+	}
+
+	return full, nil
+}
+
+// readViperConfig sets defaults, env var bindings, and reads the config file
+// into viper's global state. Shared by LoadConfig and LoadEdgeNodeConfig.
+func readViperConfig() error {
 	// Set defaults
 	setDefaults()
 
@@ -116,27 +164,14 @@ func LoadConfig() (*Config, error) {
 				fmt.Printf("Warning: Error generating default config file: %v\n", genErr)
 			}
 			// Viper will proceed using defaults and environment variables since no file was read.
-		} else {
-			// Different error reading the config file (e.g., parsing error)
-			return nil, fmt.Errorf("error reading config file: %w", err)
+			return nil
 		}
-	} else {
-		fmt.Println("Using config file:", viper.ConfigFileUsed())
+		// Different error reading the config file (e.g., parsing error)
+		return fmt.Errorf("error reading config file: %w", err)
 	}
 
-	// Unmarshal configuration
-	config := &Config{}
-	if err := viper.Unmarshal(config); err != nil {
-		return nil, fmt.Errorf("unable to decode into struct: %w", err)
-	}
-
-	// Validate configuration
-	validate := validator.New()
-	if err := validate.Struct(config); err != nil {
-		return nil, fmt.Errorf("configuration validation failed: %w", err)
-	}
-
-	return config, nil
+	fmt.Println("Using config file:", viper.ConfigFileUsed())
+	return nil
 }
 
 // setDefaults sets the default values for the configuration

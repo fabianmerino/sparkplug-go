@@ -13,11 +13,11 @@ import (
 
 // RepositoryFactory creates and returns repositories based on configuration
 type RepositoryFactory struct {
-	config *config.Config
+	config *config.ConfigBase
 }
 
 // NewRepositoryFactory creates a new repository factory
-func NewRepositoryFactory(config *config.Config) *RepositoryFactory {
+func NewRepositoryFactory(config *config.ConfigBase) *RepositoryFactory {
 	return &RepositoryFactory{
 		config: config,
 	}
