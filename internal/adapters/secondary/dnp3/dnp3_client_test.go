@@ -1,10 +1,12 @@
 package dnp3
 
 import (
+	"encoding/binary"
 	"net"
 	"testing"
 	"time"
 
+	godnp3 "github.com/nblair2/go-dnp3/dnp3"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
@@ -195,6 +197,137 @@ func TestDNP3Client_WriteNotConnected(t *testing.T) {
 	err = client.WriteAnalogOutput(10, 0, 123.45)
 	assert.Error(t, err)
 	assert.Contains(t, err.Error(), "not connected")
+}
+
+// TestDNP3Client_IntegrityPollRoundTrip verifies a full request/response
+// transaction against a mock outstation, including frame encoding, CRC
+// validation and point decoding.
+func TestDNP3Client_IntegrityPollRoundTrip(t *testing.T) {
+	const (
+		masterAddr     uint16 = 1
+		outstationAddr uint16 = 10
+	)
+
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	require.NoError(t, err)
+	defer listener.Close()
+
+	// Build the mock outstation response: one analog input (30v1), one
+	// binary input (1v2) and one counter (20v1).
+	analogValue := make([]byte, 4)
+	binary.LittleEndian.PutUint32(analogValue, uint32(int32(1234)))
+
+	counterValue := make([]byte, 4)
+	binary.LittleEndian.PutUint32(counterValue, 42)
+
+	onlineFlags := godnp3.PointFlags{Online: true}
+
+	resp := &godnp3.ApplicationResponse{}
+	resp.SetFunctionCode(byte(godnp3.Response))
+	resp.SetControl(godnp3.ApplicationControl{First: true, Final: true, Sequence: 0})
+	resp.Data.Objects = []godnp3.DataObject{
+		{
+			Header: godnp3.ObjectHeader{
+				Group: 30, Variation: 1,
+				PointPrefixCode: godnp3.NoPrefix,
+				RangeSpecCode:   godnp3.StartStop2,
+				RangeField:      &godnp3.RangeField1{Start: 3, Stop: 3},
+			},
+			Points: []godnp3.Point{
+				&godnp3.PointNBytesFlags{Value: analogValue, Flags: onlineFlags},
+			},
+		},
+		{
+			Header: godnp3.ObjectHeader{
+				Group: 1, Variation: 2,
+				PointPrefixCode: godnp3.NoPrefix,
+				RangeSpecCode:   godnp3.StartStop2,
+				RangeField:      &godnp3.RangeField1{Start: 0, Stop: 0},
+			},
+			Points: []godnp3.Point{
+				&godnp3.Point1BitFlags{Value: true, Flags: onlineFlags},
+			},
+		},
+		{
+			Header: godnp3.ObjectHeader{
+				Group: 20, Variation: 1,
+				PointPrefixCode: godnp3.NoPrefix,
+				RangeSpecCode:   godnp3.StartStop2,
+				RangeField:      &godnp3.RangeField1{Start: 7, Stop: 7},
+			},
+			Points: []godnp3.Point{
+				&godnp3.PointNBytesFlags{Value: counterValue, Flags: onlineFlags},
+			},
+		},
+	}
+
+	respFrame := &godnp3.Frame{
+		DataLink: godnp3.DataLink{
+			Control: godnp3.DataLinkControl{
+				Direction:    false, // outstation -> master
+				Primary:      true,
+				FunctionCode: godnp3.UnconfirmedUserData,
+			},
+			Destination: masterAddr,
+			Source:      outstationAddr,
+		},
+		Transport:   godnp3.Transport{First: true, Final: true, Sequence: 0},
+		Application: resp,
+	}
+	respBytes, err := respFrame.ToBytes()
+	require.NoError(t, err)
+
+	go func() {
+		conn, err := listener.Accept()
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+
+		// Consume the request, then answer.
+		buf := make([]byte, 512)
+		if _, err := conn.Read(buf); err != nil {
+			return
+		}
+		_, _ = conn.Write(respBytes)
+	}()
+
+	client := NewDNP3Client(&DNP3Connection{
+		Type:    "tcp",
+		Address: listener.Addr().String(),
+		Timeout: 2 * time.Second,
+	}, masterAddr)
+	client.SetResponseTimeout(2 * time.Second)
+
+	require.NoError(t, client.Connect())
+	defer client.Disconnect()
+
+	points, err := client.IntegrityPoll(outstationAddr)
+	require.NoError(t, err)
+	require.Len(t, points, 3)
+
+	byGroup := make(map[uint8]PointValue)
+	for _, p := range points {
+		byGroup[p.Group] = p
+	}
+
+	analog := byGroup[30]
+	assert.Equal(t, uint16(3), analog.Index)
+	assert.Equal(t, int32(1234), analog.Value)
+	assert.True(t, analog.Online())
+
+	bin := byGroup[1]
+	assert.Equal(t, uint16(0), bin.Index)
+	assert.Equal(t, true, bin.Value)
+
+	counter := byGroup[20]
+	assert.Equal(t, uint16(7), counter.Index)
+	assert.Equal(t, uint32(42), counter.Value)
+
+	// Outstation should be marked online after a successful transaction.
+	state, exists := client.GetOutstationState(outstationAddr)
+	require.True(t, exists)
+	assert.True(t, state.IsOnline)
 }
 
 // TestDNP3Client_DefaultTimeout tests default timeout configuration

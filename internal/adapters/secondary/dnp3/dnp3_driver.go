@@ -11,13 +11,48 @@ import (
 	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 )
 
+// pointCategory groups DNP3 object groups into the categories used by the
+// YAML configuration.
+type pointCategory uint8
+
+const (
+	categoryUnknown pointCategory = iota
+	categoryBinaryInput
+	categoryBinaryOutput
+	categoryAnalogInput
+	categoryAnalogOutput
+	categoryCounter
+)
+
+// categoryOfGroup maps a DNP3 object group to its point category.
+func categoryOfGroup(group uint8) pointCategory {
+	switch group {
+	case GroupBinaryInput, GroupBinaryInputEvent, GroupDoubleBinaryInput, 4:
+		return categoryBinaryInput
+	case GroupBinaryOutput, 11:
+		return categoryBinaryOutput
+	case GroupCounter, GroupFrozenCounter, GroupCounterEvent, 23:
+		return categoryCounter
+	case GroupAnalogInput, GroupFrozenAnalogInput, GroupAnalogInputEvent, 33:
+		return categoryAnalogInput
+	case GroupAnalogOutputStatus, 42:
+		return categoryAnalogOutput
+	}
+	return categoryUnknown
+}
+
+type pointKey struct {
+	category pointCategory
+	index    uint16
+}
+
 // DNP3Driver implements the IndustrialDriver interface for DNP3 protocol
 type DNP3Driver struct {
 	name        string
 	configPath  string
 	config      *DNP3FileConfig
 	devices     []ports.DeviceInfo
-	client      *DNP3ClientV2
+	client      *DNP3Client
 	dataHandler ports.DataHandler
 	mu          sync.RWMutex
 	stopChan    chan struct{}
@@ -55,19 +90,21 @@ func (d *DNP3Driver) Init(ctx context.Context) error {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 
-	// Create DNP3 client with real protocol support
-	d.client = NewDNP3ClientV2(&d.config.Connection, d.config.Master.Address)
+	d.client = NewDNP3Client(&d.config.Connection, d.config.Master.Address)
+	d.client.SetResponseTimeout(d.config.Master.ResponseTimeout)
 
-	// Connect to DNP3
 	if err := d.client.Connect(); err != nil {
 		return fmt.Errorf("failed to connect to DNP3: %w", err)
 	}
 
-	// Initialize outstations and perform integrity poll
 	for _, outstation := range d.config.Outstations {
-		if err := d.client.IntegrityPoll(outstation.Address); err != nil {
-			log.Printf("DNP3Driver: Failed to perform integrity poll for outstation %d: %v",
-				outstation.Address, err)
+		d.client.RegisterOutstation(outstation.Address)
+
+		if d.config.Master.EnableUnsolicited {
+			if err := d.client.EnableUnsolicited(outstation.Address); err != nil {
+				log.Printf("DNP3Driver: Failed to enable unsolicited for outstation %d: %v",
+					outstation.Address, err)
+			}
 		}
 	}
 
@@ -149,45 +186,50 @@ func (d *DNP3Driver) RegisterCommandHandler(handler ports.CommandHandler) {
 // ExecuteCommand executes a write command to an outstation
 func (d *DNP3Driver) ExecuteCommand(deviceID, metricName string, value any) error {
 	d.mu.RLock()
-	defer d.mu.RUnlock()
+	outstation := d.findOutstation(deviceID)
+	client := d.client
+	d.mu.RUnlock()
 
-	// Find outstation
-	var outstation *DNP3Outstation
-	for _, os := range d.config.Outstations {
-		if os.ID == deviceID {
-			outstation = &os
-			break
-		}
-	}
 	if outstation == nil {
 		return fmt.Errorf("outstation %s not found", deviceID)
 	}
-
-	// Find point
-	var point *DNP3Point
+	if client == nil || !client.IsConnected() {
+		return fmt.Errorf("DNP3 client not connected")
+	}
 
 	for _, p := range outstation.Points.BinaryOutputs {
 		if p.Name == metricName && p.Writable {
-			point = &p
-			break
-		}
-	}
-	if point == nil {
-		for _, p := range outstation.Points.AnalogOutputs {
-			if p.Name == metricName && p.Writable {
-				point = &p
-				break
+			boolVal, err := toBool(value)
+			if err != nil {
+				return fmt.Errorf("invalid value for binary output %s: %w", metricName, err)
 			}
+			return client.WriteBinaryOutput(outstation.Address, p.Index, boolVal)
 		}
 	}
 
-	if point == nil {
-		return fmt.Errorf("writable point %s not found in outstation %s", metricName, deviceID)
+	for _, p := range outstation.Points.AnalogOutputs {
+		if p.Name == metricName && p.Writable {
+			floatVal, err := toFloat64(value)
+			if err != nil {
+				return fmt.Errorf("invalid value for analog output %s: %w", metricName, err)
+			}
+			// Reverse scale/offset so the outstation receives raw units.
+			if p.Scale != 0 {
+				floatVal = (floatVal - p.Offset) / p.Scale
+			}
+			return client.WriteAnalogOutput(outstation.Address, p.Index, floatVal)
+		}
 	}
 
-	// NOTE: Write operations (WriteBinaryOutput, WriteAnalogOutput) not yet implemented in DNP3ClientV2
-	// These would need to build proper DNP3 Select/Operate frames
-	log.Printf("DNP3Driver: ExecuteCommand called for device %s, command: %s (write operations not yet implemented)", deviceID, metricName)
+	return fmt.Errorf("writable point %s not found in outstation %s", metricName, deviceID)
+}
+
+func (d *DNP3Driver) findOutstation(deviceID string) *DNP3Outstation {
+	for i := range d.config.Outstations {
+		if d.config.Outstations[i].ID == deviceID {
+			return &d.config.Outstations[i]
+		}
+	}
 	return nil
 }
 
@@ -218,83 +260,140 @@ func (d *DNP3Driver) pollOutstation(outstation DNP3Outstation) {
 	ticker := time.NewTicker(outstation.PollInterval)
 	defer ticker.Stop()
 
-	// Perform initial integrity poll
-	if err := d.client.IntegrityPoll(outstation.Address); err != nil {
-		log.Printf("DNP3Driver: Initial integrity poll failed for outstation %s: %v",
-			outstation.ID, err)
+	poll := func() {
+		if !d.client.IsConnected() {
+			log.Printf("DNP3Driver: channel down, attempting reconnect...")
+			if err := d.client.Reconnect(); err != nil {
+				log.Printf("DNP3Driver: reconnect failed: %v", err)
+				return
+			}
+		}
+
+		metrics, err := d.readOutstation(outstation)
+		if err != nil {
+			log.Printf("DNP3Driver: poll of outstation %s failed: %v", outstation.ID, err)
+			return
+		}
+
+		d.mu.RLock()
+		handler := d.dataHandler
+		d.mu.RUnlock()
+
+		if handler != nil && len(metrics) > 0 {
+			if err := handler(outstation.ID, metrics); err != nil {
+				log.Printf("DNP3Driver: Error in data handler for outstation %s: %v",
+					outstation.ID, err)
+			}
+		}
 	}
+
+	poll() // initial poll without waiting a full interval
 
 	for {
 		select {
 		case <-ticker.C:
-			metrics := d.readOutstation(outstation)
-			if d.dataHandler != nil && len(metrics) > 0 {
-				if err := d.dataHandler(outstation.ID, metrics); err != nil {
-					log.Printf("DNP3Driver: Error in data handler for outstation %s: %v",
-						outstation.ID, err)
-				}
-			}
+			poll()
 		case <-d.stopChan:
 			return
 		}
 	}
 }
 
-// readOutstation reads all points from an outstation
-func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) []ports.MetricPayload {
-	metrics := make([]ports.MetricPayload, 0)
+// readOutstation performs an integrity poll and maps the returned points to
+// the metrics configured for this outstation.
+func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) ([]ports.MetricPayload, error) {
+	points, err := d.client.IntegrityPoll(outstation.Address)
+	if err != nil {
+		return nil, err
+	}
 
-	// Read binary inputs - send requests to DNP3 master
-	if len(outstation.Points.BinaryInputs) > 0 {
-		points := outstation.Points.BinaryInputs
-		for _, point := range points {
-			if err := d.client.ReadBinaryInputs(outstation.Address, uint16(point.Index), 1); err != nil {
-				log.Printf("DNP3Driver: Error reading binary input %s: %v", point.Name, err)
+	// Index points by (category, index); later objects (events) override
+	// earlier static values so the freshest value wins.
+	byKey := make(map[pointKey]PointValue, len(points))
+	for _, pv := range points {
+		category := categoryOfGroup(pv.Group)
+		if category == categoryUnknown {
+			continue
+		}
+		byKey[pointKey{category, pv.Index}] = pv
+	}
+
+	metrics := make([]ports.MetricPayload, 0, len(byKey))
+
+	appendBinary := func(configured []DNP3Point, category pointCategory) {
+		for _, cp := range configured {
+			pv, ok := byKey[pointKey{category, cp.Index}]
+			if !ok {
+				continue
 			}
+			boolVal, err := toBool(pv.Value)
+			if err != nil {
+				log.Printf("DNP3Driver: unexpected value type for %s: %v", cp.Name, err)
+				continue
+			}
+			metrics = append(metrics, ports.MetricPayload{
+				Name:      cp.Name,
+				Value:     boolVal,
+				DataType:  "Boolean",
+				Timestamp: pv.Timestamp.UnixMilli(),
+			})
 		}
 	}
 
-	// Read analog inputs - send requests to DNP3 master
-	if len(outstation.Points.AnalogInputs) > 0 {
-		points := outstation.Points.AnalogInputs
-		for _, point := range points {
-			if err := d.client.ReadAnalogInputs(outstation.Address, uint16(point.Index), 1); err != nil {
-				log.Printf("DNP3Driver: Error reading analog input %s: %v", point.Name, err)
+	appendNumeric := func(configured []DNP3Point, category pointCategory, defaultType string) {
+		for _, cp := range configured {
+			pv, ok := byKey[pointKey{category, cp.Index}]
+			if !ok {
+				continue
 			}
+			floatVal, err := toFloat64(pv.Value)
+			if err != nil {
+				log.Printf("DNP3Driver: unexpected value type for %s: %v", cp.Name, err)
+				continue
+			}
+			floatVal = floatVal*cp.Scale + cp.Offset
+
+			dataType := cp.DataType
+			if dataType == "" {
+				dataType = defaultType
+			}
+
+			metrics = append(metrics, ports.MetricPayload{
+				Name:      cp.Name,
+				Value:     floatVal,
+				DataType:  dataType,
+				Timestamp: pv.Timestamp.UnixMilli(),
+			})
 		}
 	}
 
-	// Read counters - send requests to DNP3 master
-	if len(outstation.Points.Counters) > 0 {
-		points := outstation.Points.Counters
-		for _, point := range points {
-			if err := d.client.ReadCounters(outstation.Address, uint16(point.Index), 1); err != nil {
-				log.Printf("DNP3Driver: Error reading counter %s: %v", point.Name, err)
-			}
-		}
-	}
+	appendBinary(outstation.Points.BinaryInputs, categoryBinaryInput)
+	appendBinary(outstation.Points.BinaryOutputs, categoryBinaryOutput)
+	appendNumeric(outstation.Points.AnalogInputs, categoryAnalogInput, "Float")
+	appendNumeric(outstation.Points.AnalogOutputs, categoryAnalogOutput, "Float")
+	appendNumeric(outstation.Points.Counters, categoryCounter, "UInt32")
 
-	// NOTE: In a real implementation, responses would be collected asynchronously
-	// For now, return empty metrics to indicate requests were sent
-	return metrics
+	return metrics, nil
 }
 
-// applyScaleOffset applies scale and offset to a numeric value
-func (d *DNP3Driver) applyScaleOffset(value interface{}, scale, offset float64) interface{} {
-	if scale == 1.0 && offset == 0.0 {
-		return value
+// toBool converts point values to bool
+func toBool(value interface{}) (bool, error) {
+	switch v := value.(type) {
+	case bool:
+		return v, nil
+	case string:
+		return strings.EqualFold(strings.TrimSpace(v), "true") || strings.TrimSpace(v) == "1", nil
+	default:
+		f, err := toFloat64(value)
+		if err != nil {
+			return false, fmt.Errorf("cannot convert %T to bool", value)
+		}
+		return f != 0, nil
 	}
-
-	floatVal, err := d.toFloat64(value)
-	if err != nil {
-		return value // Return original if conversion fails
-	}
-
-	return floatVal*scale + offset
 }
 
 // toFloat64 converts various numeric types to float64
-func (d *DNP3Driver) toFloat64(value interface{}) (float64, error) {
+func toFloat64(value interface{}) (float64, error) {
 	switch v := value.(type) {
 	case float64:
 		return v, nil
@@ -320,8 +419,12 @@ func (d *DNP3Driver) toFloat64(value interface{}) (float64, error) {
 		return float64(v), nil
 	case uint64:
 		return float64(v), nil
+	case bool:
+		if v {
+			return 1, nil
+		}
+		return 0, nil
 	case string:
-		// Try to parse string as number
 		var f float64
 		_, err := fmt.Sscanf(strings.TrimSpace(v), "%f", &f)
 		return f, err

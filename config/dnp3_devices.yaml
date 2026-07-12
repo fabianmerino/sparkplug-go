@@ -9,7 +9,9 @@ connection:
 master:
   address: 1
   response_timeout: 5s
-  enable_unsolicited: true
+  # This master collects data via polling (integrity poll per interval).
+  # Unsolicited responses between polls are not processed; leave disabled.
+  enable_unsolicited: false
 
 outstations:
   - id: substation_01
