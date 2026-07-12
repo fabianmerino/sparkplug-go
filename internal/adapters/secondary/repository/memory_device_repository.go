@@ -5,10 +5,12 @@ import (
 	"sync"
 
 	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 )
 
 // MemoryDeviceRepository implements the DeviceRepository interface using an in-memory map
 type MemoryDeviceRepository struct {
+	ports.Sealed
 	devices map[string]*domain.Device
 	mutex   sync.RWMutex
 }

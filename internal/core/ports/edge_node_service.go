@@ -41,4 +41,6 @@ type EdgeNodeService interface {
 
 	// Connected devuelve un canal que se cierra cuando la conexión MQTT está establecida
 	Connected() <-chan struct{}
+
+	private()
 }

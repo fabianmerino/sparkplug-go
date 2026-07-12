@@ -30,4 +30,6 @@ type MetricBuffer interface {
 
 	// Close releases the underlying storage.
 	Close() error
+
+	private()
 }

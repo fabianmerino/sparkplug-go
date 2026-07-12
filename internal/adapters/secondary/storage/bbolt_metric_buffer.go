@@ -27,6 +27,7 @@ type bufferedEntry struct {
 // Edge Node's store & forward. Keys are monotonically increasing sequence
 // numbers so iteration order is insertion order.
 type BBoltMetricBuffer struct {
+	ports.Sealed
 	db          *bbolt.DB
 	maxMessages int
 	mu          sync.Mutex

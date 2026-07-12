@@ -5,10 +5,12 @@ import (
 	"sync"
 
 	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 )
 
 // MemoryMetricRepository implements the MetricRepository interface using an in-memory map
 type MemoryMetricRepository struct {
+	ports.Sealed
 	metrics map[string]*domain.Metric
 	mutex   sync.RWMutex
 }

@@ -24,4 +24,6 @@ type ApplicationService interface {
 	GetMetricByID(id string) (*domain.Metric, error)
 	GetMetricsByDeviceID(deviceID string) ([]*domain.Metric, error)
 	GetMetricsByNodeID(nodeID string) ([]*domain.Metric, error)
+
+	private()
 }

@@ -5,10 +5,12 @@ import (
 	"sync"
 
 	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 )
 
 // MemoryNodeRepository implements the NodeRepository interface using an in-memory map
 type MemoryNodeRepository struct {
+	ports.Sealed
 	nodes map[string]*domain.Node
 	mutex sync.RWMutex
 }

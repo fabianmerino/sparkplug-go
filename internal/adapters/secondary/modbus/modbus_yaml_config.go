@@ -12,6 +12,7 @@ import (
 
 // ModbusFileConfig represents the root structure of the modbus YAML config file
 type ModbusFileConfig struct {
+	ports.Sealed
 	Connection ModbusConnection `yaml:"connection" validate:"required"`
 	Devices    []ModbusDevice   `yaml:"devices" validate:"required,dive"`
 }

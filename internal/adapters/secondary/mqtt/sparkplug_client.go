@@ -56,6 +56,7 @@ type PayloadMessage struct {
 
 // SparkplugClient implements the SparkplugService interface
 type SparkplugClient struct {
+	ports.Sealed
 	cm                 *autopaho.ConnectionManager
 	router             *paho.StandardRouter
 	brokerURL          *url.URL

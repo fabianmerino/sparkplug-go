@@ -11,6 +11,8 @@ type NodeRepository interface {
 	FindByGroupAndNodeID(groupID, nodeID string) (*domain.Node, error)
 	FindAll() ([]*domain.Node, error)
 	Delete(id string) error
+
+	private()
 }
 
 // DeviceRepository defines the interface for device storage operations
@@ -21,6 +23,8 @@ type DeviceRepository interface {
 	FindByNodeID(nodeID string) ([]*domain.Device, error)
 	FindAll() ([]*domain.Device, error)
 	Delete(id string) error
+
+	private()
 }
 
 // MetricRepository defines the interface for metric storage operations
@@ -32,4 +36,6 @@ type MetricRepository interface {
 	FindByName(deviceID, name string) (*domain.Metric, error)
 	FindAll() ([]*domain.Metric, error)
 	Delete(id string) error
+
+	private()
 }

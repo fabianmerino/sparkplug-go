@@ -16,6 +16,7 @@ import (
 
 // fakeEdgeNode is a controllable EdgeNodeService stub.
 type fakeEdgeNode struct {
+	ports.Sealed
 	mu        sync.Mutex
 	offline   bool
 	published []publication

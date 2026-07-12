@@ -13,6 +13,7 @@ import (
 
 // OPCUADriver implements the IndustrialDriver interface for OPC-UA protocol
 type OPCUADriver struct {
+	ports.Sealed
 	name        string
 	configPath  string
 	config      *OPCUAFileConfig

@@ -174,6 +174,7 @@ func (h *WebSocketHandler) HandleConnection(c *gin.Context, sparkplugService por
 
 // MetricsPublisher implements the ports.MetricsPublisher interface
 type MetricsPublisher struct {
+	ports.Sealed
 	handler *WebSocketHandler
 }
 

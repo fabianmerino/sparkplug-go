@@ -25,6 +25,8 @@ type SparkplugService interface {
 	SendDeviceCommand(groupID, nodeID, deviceID string, metrics []MetricPayload) error
 	SendDeviceRebirthCommand(groupID, nodeID, deviceID string) error
 	SendNodeRebirthCommand(groupID, nodeID string) error
+
+	private()
 }
 
 // MetricsPublisher defines the interface for publishing metrics to subscribers
@@ -33,4 +35,6 @@ type MetricsPublisher interface {
 	PublishDeviceUpdate(device *domain.Device) error
 	PublishMetricUpdate(metric *domain.Metric) error
 	PublishCommandResult(success bool, message string) error
+
+	private()
 }

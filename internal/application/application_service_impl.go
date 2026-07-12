@@ -6,6 +6,7 @@ import (
 )
 
 type applicationService struct {
+	ports.Sealed
 	nodeRepo      ports.NodeRepository
 	deviceRepo    ports.DeviceRepository
 	metricRepo    ports.MetricRepository

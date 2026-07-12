@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/fabianmerino/sparkplug-go/internal/core/domain"
+	"github.com/fabianmerino/sparkplug-go/internal/core/ports"
 	"go.etcd.io/bbolt"
 )
 
@@ -42,6 +43,7 @@ type ConfigRepository interface {
 
 // BoltConfigRepository implements ConfigRepository using BBolt
 type BoltConfigRepository struct {
+	ports.Sealed
 	db *bbolt.DB
 }
 

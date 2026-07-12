@@ -11,6 +11,7 @@ import (
 
 // S7Driver implements the IndustrialDriver interface for Siemens S7 PLCs
 type S7Driver struct {
+	ports.Sealed
 	name           string
 	configFile     string
 	config         S7Config

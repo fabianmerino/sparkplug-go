@@ -25,4 +25,6 @@ type ConfigRepository interface {
 	
 	// Close the repository
 	Close() error
+
+	private()
 }

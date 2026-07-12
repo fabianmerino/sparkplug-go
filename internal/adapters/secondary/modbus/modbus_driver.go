@@ -14,6 +14,7 @@ import (
 
 // ModbusDriver implements the ports.IndustrialDriver interface for Modbus protocol
 type ModbusDriver struct {
+	ports.Sealed
 	name           string
 	configPath     string
 	config         *ModbusFileConfig

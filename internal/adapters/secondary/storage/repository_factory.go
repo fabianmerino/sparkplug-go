@@ -42,9 +42,9 @@ func (f *RepositoryFactory) CreateRepositories() (ports.NodeRepository, ports.De
 		}
 
 		// Create adapter repositories that implement the required interfaces
-		nodeRepo := &BoltNodeRepositoryAdapter{boltRepo}
-		deviceRepo := &BoltDeviceRepositoryAdapter{boltRepo}
-		metricRepo := &BoltMetricRepositoryAdapter{boltRepo}
+		nodeRepo := &BoltNodeRepositoryAdapter{repo: boltRepo}
+		deviceRepo := &BoltDeviceRepositoryAdapter{repo: boltRepo}
+		metricRepo := &BoltMetricRepositoryAdapter{repo: boltRepo}
 
 		return nodeRepo, deviceRepo, metricRepo, nil
 
@@ -77,6 +77,7 @@ func (f *RepositoryFactory) CreateConfigRepository() (ports.ConfigRepository, er
 
 // BoltNodeRepositoryAdapter adapts the BoltRepository to implement NodeRepository interface
 type BoltNodeRepositoryAdapter struct {
+	ports.Sealed
 	repo *BoltRepository
 }
 
@@ -102,6 +103,7 @@ func (a *BoltNodeRepositoryAdapter) Delete(id string) error {
 
 // BoltDeviceRepositoryAdapter adapts the BoltRepository to implement DeviceRepository interface
 type BoltDeviceRepositoryAdapter struct {
+	ports.Sealed
 	repo *BoltRepository
 }
 
@@ -131,6 +133,7 @@ func (a *BoltDeviceRepositoryAdapter) Delete(id string) error {
 
 // BoltMetricRepositoryAdapter adapts the BoltRepository to implement MetricRepository interface
 type BoltMetricRepositoryAdapter struct {
+	ports.Sealed
 	repo *BoltRepository
 }
 

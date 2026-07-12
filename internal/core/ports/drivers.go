@@ -42,6 +42,8 @@ type IndustrialDriver interface {
 
 	// ReloadConfig reloads the driver configuration from file
 	ReloadConfig(configPath string) error
+
+	private()
 }
 
 // DeviceInfo contains metadata about a device managed by a driver
@@ -75,4 +77,6 @@ type CommandHandler func(deviceID, command string, value any) error
 type DriverConfig interface {
 	Validate() error
 	GetConfigPath() string
+
+	private()
 }

@@ -16,7 +16,10 @@ import (
 // Mock del ApplicationService
 // Solo implementa los métodos necesarios para los tests
 
-type mockAppService struct{ mock.Mock }
+type mockAppService struct {
+	mock.Mock
+	ports.Sealed
+}
 
 func (m *mockAppService) GetAllNodes() ([]*domain.Node, error) {
 	args := m.Called()

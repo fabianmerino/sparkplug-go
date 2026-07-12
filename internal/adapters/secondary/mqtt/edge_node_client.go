@@ -19,6 +19,7 @@ import (
 
 // EdgeNodeClient implementa la interfaz EdgeNodeService para un Edge Node de Sparkplug
 type EdgeNodeClient struct {
+	ports.Sealed
 	cm              *autopaho.ConnectionManager
 	router          *paho.StandardRouter
 	brokerURL       *url.URL

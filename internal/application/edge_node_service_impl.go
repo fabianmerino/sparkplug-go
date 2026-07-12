@@ -10,6 +10,7 @@ import (
 
 // edgeNodeService implementa la interfaz EdgeNodeService
 type edgeNodeService struct {
+	ports.Sealed
 	edgeNodeClient ports.EdgeNodeService
 	nodeRepo       ports.NodeRepository
 	deviceRepo     ports.DeviceRepository

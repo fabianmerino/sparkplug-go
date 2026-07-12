@@ -48,6 +48,7 @@ type pointKey struct {
 
 // DNP3Driver implements the IndustrialDriver interface for DNP3 protocol
 type DNP3Driver struct {
+	ports.Sealed
 	name        string
 	configPath  string
 	config      *DNP3FileConfig

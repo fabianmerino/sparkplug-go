@@ -15,6 +15,7 @@ import (
 
 // OPCDADriver implements the IndustrialDriver interface for OPC-DA protocol
 type OPCDADriver struct {
+	ports.Sealed
 	name        string
 	configPath  string
 	config      *OPCDAFileConfig
