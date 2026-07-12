@@ -134,16 +134,14 @@ func (d *S7Driver) ExecuteCommand(deviceID, command string, value any) error {
 	// Check outputs
 	for _, output := range d.config.Outputs {
 		if output.Name == command && output.Writable {
-			// TODO: Implement write to outputs
-			return fmt.Errorf("write to outputs not yet implemented")
+			return d.client.WriteIO(output.Address, value, output.DataType)
 		}
 	}
 
 	// Check markers
 	for _, marker := range d.config.Markers {
 		if marker.Name == command && marker.Writable {
-			// TODO: Implement write to markers
-			return fmt.Errorf("write to markers not yet implemented")
+			return d.client.WriteMarker(marker.Address, value, marker.DataType)
 		}
 	}
 

@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -210,25 +212,18 @@ func (c *S7Client) readDB(db S7DB) (interface{}, error) {
 
 // readIO reads an Input or Output
 func (c *S7Client) readIO(address string, dataType string) (interface{}, error) {
-	// Parse address (e.g., "I0.0", "Q1.2", "IB0", "QW10")
-	area, start, bit, size := c.parseIOAddress(address)
-
-	buffer := make([]byte, size)
-	var err error
-
-	// Use AGReadEB for inputs (0x81) or AGReadAB for outputs (0x82)
-	if area == 0x81 {
-		err = c.client.AGReadEB(start, len(buffer), buffer)
-	} else {
-		err = c.client.AGReadAB(start, len(buffer), buffer)
-	}
-
+	addr, err := parseS7Address(address)
 	if err != nil {
 		return nil, err
 	}
 
-	if dataType == "bool" {
-		return (buffer[0] & (1 << bit)) != 0, nil
+	buffer := make([]byte, c.readSizeFor(addr, dataType))
+	if err := c.readArea(addr.Area, addr.Start, buffer); err != nil {
+		return nil, err
+	}
+
+	if dataType == "bool" && addr.IsBit {
+		return (buffer[0] & (1 << addr.Bit)) != 0, nil
 	}
 
 	return c.parseValue(buffer, dataType)
@@ -236,21 +231,102 @@ func (c *S7Client) readIO(address string, dataType string) (interface{}, error) 
 
 // readMarker reads a Marker memory
 func (c *S7Client) readMarker(address string, dataType string) (interface{}, error) {
-	// Parse marker address (e.g., "M0.0", "MB10", "MW20")
-	start, bit, size := c.parseMarkerAddress(address)
-
-	buffer := make([]byte, size)
-	// AGReadMB for marker area (internally uses 0x83)
-	err := c.client.AGReadMB(start, len(buffer), buffer)
+	addr, err := parseS7Address(address)
 	if err != nil {
 		return nil, err
 	}
 
-	if dataType == "bool" {
-		return (buffer[0] & (1 << bit)) != 0, nil
+	buffer := make([]byte, c.readSizeFor(addr, dataType))
+	if err := c.client.AGReadMB(addr.Start, len(buffer), buffer); err != nil {
+		return nil, err
+	}
+
+	if dataType == "bool" && addr.IsBit {
+		return (buffer[0] & (1 << addr.Bit)) != 0, nil
 	}
 
 	return c.parseValue(buffer, dataType)
+}
+
+// readSizeFor picks the number of bytes to read: enough for the configured
+// data type, never less than the width implied by the address.
+func (c *S7Client) readSizeFor(addr s7Address, dataType string) int {
+	size := c.getDataTypeSize(dataType, 0)
+	if size < addr.Width {
+		size = addr.Width
+	}
+	return size
+}
+
+// readArea reads from the inputs or outputs process image.
+func (c *S7Client) readArea(area, start int, buffer []byte) error {
+	if area == areaInputs {
+		return c.client.AGReadEB(start, len(buffer), buffer)
+	}
+	return c.client.AGReadAB(start, len(buffer), buffer)
+}
+
+// writeArea writes to the inputs, outputs or markers area.
+func (c *S7Client) writeArea(area, start int, buffer []byte) error {
+	switch area {
+	case areaInputs:
+		return c.client.AGWriteEB(start, len(buffer), buffer)
+	case areaOutputs:
+		return c.client.AGWriteAB(start, len(buffer), buffer)
+	default:
+		return c.client.AGWriteMB(start, len(buffer), buffer)
+	}
+}
+
+// WriteIO writes a value to an Input/Output address (e.g. "Q0.1", "QW10").
+func (c *S7Client) WriteIO(address string, value interface{}, dataType string) error {
+	return c.writeAbsolute(address, value, dataType)
+}
+
+// WriteMarker writes a value to a Marker address (e.g. "M0.0", "MW20").
+func (c *S7Client) WriteMarker(address string, value interface{}, dataType string) error {
+	return c.writeAbsolute(address, value, dataType)
+}
+
+// writeAbsolute writes to any absolute address. Bit writes perform a
+// read-modify-write of the containing byte.
+func (c *S7Client) writeAbsolute(address string, value interface{}, dataType string) error {
+	addr, err := parseS7Address(address)
+	if err != nil {
+		return err
+	}
+
+	if addr.IsBit && dataType == "bool" {
+		boolVal, err := coerceBool(value)
+		if err != nil {
+			return fmt.Errorf("invalid value for bit address %s: %w", address, err)
+		}
+
+		buffer := make([]byte, 1)
+		if addr.Area == areaMarkers {
+			err = c.client.AGReadMB(addr.Start, 1, buffer)
+		} else {
+			err = c.readArea(addr.Area, addr.Start, buffer)
+		}
+		if err != nil {
+			return fmt.Errorf("read-modify-write read failed for %s: %w", address, err)
+		}
+
+		if boolVal {
+			buffer[0] |= 1 << addr.Bit
+		} else {
+			buffer[0] &^= 1 << addr.Bit
+		}
+
+		return c.writeArea(addr.Area, addr.Start, buffer)
+	}
+
+	buffer, err := c.encodeValue(value, dataType)
+	if err != nil {
+		return fmt.Errorf("cannot encode value for %s: %w", address, err)
+	}
+
+	return c.writeArea(addr.Area, addr.Start, buffer)
 }
 
 // WriteDB writes a value to a Data Block
@@ -354,22 +430,118 @@ func (c *S7Client) parseValue(buffer []byte, dataType string) (interface{}, erro
 	}
 }
 
+// encodeValue serializes a value in S7 big-endian representation, matching
+// parseValue.
 func (c *S7Client) encodeValue(value interface{}, dataType string) ([]byte, error) {
-	// Implementation for encoding values - will be expanded as needed
-	return nil, fmt.Errorf("write operation not yet implemented for type: %s", dataType)
-}
+	switch dataType {
+	case "bool":
+		boolVal, err := coerceBool(value)
+		if err != nil {
+			return nil, err
+		}
+		if boolVal {
+			return []byte{1}, nil
+		}
+		return []byte{0}, nil
 
-func (c *S7Client) parseIOAddress(address string) (int, int, uint, int) {
-	// Simplified parser - returns area, start byte, bit, size
-	// TODO: Implement full address parser
-	if address[0] == 'I' {
-		return 0x81, 0, 0, 1 // S7 PE area (inputs)
+	case "byte":
+		intVal, err := coerceInt64(value)
+		if err != nil {
+			return nil, err
+		}
+		return []byte{byte(intVal)}, nil
+
+	case "int16", "uint16":
+		intVal, err := coerceInt64(value)
+		if err != nil {
+			return nil, err
+		}
+		return []byte{byte(intVal >> 8), byte(intVal)}, nil
+
+	case "int32", "uint32":
+		intVal, err := coerceInt64(value)
+		if err != nil {
+			return nil, err
+		}
+		return []byte{byte(intVal >> 24), byte(intVal >> 16), byte(intVal >> 8), byte(intVal)}, nil
+
+	case "float32":
+		floatVal, err := coerceFloat64(value)
+		if err != nil {
+			return nil, err
+		}
+		bits := math.Float32bits(float32(floatVal))
+		return []byte{byte(bits >> 24), byte(bits >> 16), byte(bits >> 8), byte(bits)}, nil
+
+	default:
+		return nil, fmt.Errorf("write not supported for data type: %s", dataType)
 	}
-	return 0x82, 0, 0, 1 // S7 PA area (outputs)
 }
 
-func (c *S7Client) parseMarkerAddress(address string) (int, uint, int) {
-	// Simplified parser - returns start byte, bit, size
-	// TODO: Implement full address parser
-	return 0, 0, 1
+// coerceBool accepts the value representations that arrive from Sparkplug
+// commands (bool, numbers, strings).
+func coerceBool(value interface{}) (bool, error) {
+	switch v := value.(type) {
+	case bool:
+		return v, nil
+	case string:
+		s := strings.TrimSpace(strings.ToLower(v))
+		return s == "true" || s == "1", nil
+	default:
+		f, err := coerceFloat64(value)
+		if err != nil {
+			return false, fmt.Errorf("cannot convert %T to bool", value)
+		}
+		return f != 0, nil
+	}
+}
+
+func coerceInt64(value interface{}) (int64, error) {
+	switch v := value.(type) {
+	case int:
+		return int64(v), nil
+	case int8:
+		return int64(v), nil
+	case int16:
+		return int64(v), nil
+	case int32:
+		return int64(v), nil
+	case int64:
+		return v, nil
+	case uint:
+		return int64(v), nil
+	case uint8:
+		return int64(v), nil
+	case uint16:
+		return int64(v), nil
+	case uint32:
+		return int64(v), nil
+	case uint64:
+		return int64(v), nil
+	case float32:
+		return int64(v), nil
+	case float64:
+		return int64(v), nil
+	case string:
+		return strconv.ParseInt(strings.TrimSpace(v), 10, 64)
+	default:
+		return 0, fmt.Errorf("cannot convert %T to integer", value)
+	}
+}
+
+func coerceFloat64(value interface{}) (float64, error) {
+	switch v := value.(type) {
+	case float32:
+		return float64(v), nil
+	case float64:
+		return v, nil
+	case string:
+		return strconv.ParseFloat(strings.TrimSpace(v), 64)
+	default:
+		intVal, err := coerceInt64(value)
+		if err != nil {
+			return 0, fmt.Errorf("cannot convert %T to float", value)
+		}
+		return float64(intVal), nil
+	}
 }
