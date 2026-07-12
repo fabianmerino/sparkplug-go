@@ -10,7 +10,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest"
+	resthandler "github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest/gin"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/websocket"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/mqtt"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
@@ -65,7 +65,7 @@ func main() {
 	)
 
 	// Create REST API handler using ApplicationService
-	restHandler := rest.NewHandler(appService)
+	restHandler := resthandler.NewHandler(appService)
 
 	// Create rebirth manager
 	rebirthManager := mqtt.NewRebirthManager(sparkplugClient)

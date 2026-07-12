@@ -27,7 +27,7 @@ go build -o build/config-server ./cmd/config-server  # GoFr-based config admin s
 Run a single test:
 
 ```bash
-go test -v -run TestName ./internal/adapters/primary/rest/
+go test -v -run TestName ./internal/adapters/primary/rest/gin/
 ```
 
 `.air.toml` exists for live-reload development with [air](https://github.com/air-verse/air) (`air` from the repo root).
@@ -82,9 +82,9 @@ Modbus (TCP/RTU), OPC-UA, OPC-DA (Windows only) and Siemens S7 are fully impleme
 ## Conventions
 
 - Comments and identifiers in English (some Spanish legacy exists; README is in Spanish).
-- REST layer uses DTOs ([dto.go](internal/adapters/primary/rest/dto.go)) mapped from domain models — don't expose domain structs directly.
+- REST layer uses DTOs ([gin/dto.go](internal/adapters/primary/rest/gin/dto.go), [gofr config handlers](internal/adapters/primary/rest/gofr/config_handler.go)) mapped from domain models — don't expose domain structs directly. The `rest/gin` and `rest/gofr` subpackages are kept separate so the host binary does not pull in `gofr` and the config-server does not pull in `gin`.
 - Domain entities generate UUID ids via constructors (e.g. `domain.NewNode(groupID, nodeID)`).
-- Tests use `testify` assertions and mocks implementing the port interfaces; see [handler_test.go](internal/adapters/primary/rest/handler_test.go) for the pattern.
+- Tests use `testify` assertions and mocks implementing the port interfaces; see [gin/handler_test.go](internal/adapters/primary/rest/gin/handler_test.go) for the pattern.
 - Config env vars are prefixed `SPARKPLUG_` (e.g. `SPARKPLUG_MQTT_BROKER_URL`, `SPARKPLUG_STORAGE_TYPE`).
 
 ## Agent skills

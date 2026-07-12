@@ -7,7 +7,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest"
+	restgofr "github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest/gofr"
 	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/internal/application"
 	"github.com/fabianmerino/sparkplug-go/internal/config"
@@ -47,7 +47,7 @@ func main() {
 	configReloader.SetConfigService(configService)
 
 	// Create REST handlers
-	configHandler := rest.NewConfigHandler(configService)
+	configHandler := restgofr.NewConfigHandler(configService)
 
 	// Setup configuration routes
 	configHandler.SetupConfigRoutes(app)

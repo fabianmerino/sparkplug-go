@@ -46,7 +46,7 @@ The `cmd/edge-node` application acts as a Sparkplug B Edge of Network (EoN) Node
 - **Language**: Go 1.24+, comments in English (some Spanish legacy exists)
 - **Naming**: camelCase variables, PascalCase structs, snake_case JSON keys
 - **Interfaces**: Defined in `internal/core/ports/`, implemented in adapters
-- **DTOs**: REST layer uses separate DTOs ([dto.go](internal/adapters/primary/rest/dto.go)) mapped from domain models
+- **DTOs**: REST layer uses separate DTOs ([gin/dto.go](internal/adapters/primary/rest/gin/dto.go), [gofr/config_handler.go](internal/adapters/primary/rest/gofr/config_handler.go)) mapped from domain models
 
 ### Domain Model Patterns
 ```go
@@ -112,7 +112,7 @@ Defined in `config/modbus_register_config.toml`:
 Uses `testify` for assertions and mocks. Mock services implement port interfaces:
 ```go
 type mockAppService struct{ mock.Mock }
-// See internal/adapters/primary/rest/handler_test.go for patterns
+// See internal/adapters/primary/rest/gin/handler_test.go for patterns
 ```
 
 ## Key Integration Points
