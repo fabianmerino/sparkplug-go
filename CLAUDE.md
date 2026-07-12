@@ -91,7 +91,11 @@ Modbus (TCP/RTU), OPC-UA, OPC-DA (Windows only) and Siemens S7 are fully impleme
 
 ### Issue tracker
 
-Issues live in this repo's GitHub Issues (`fabianmerino/sparkplug-host-app`), operated via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+Issues live in this repo's GitHub Issues (`fabianmerino/sparkplug-go`), operated via the `gh` CLI. See `docs/agents/issue-tracker.md`.
+
+### Triage labels
+
+Five canonical triage roles, labels equal to their names (`needs-triage`, `needs-info`, `ready-for-agent`, `ready-for-human`, `wontfix`). See `docs/agents/triage-labels.md`.
 
 ### Domain docs
 
