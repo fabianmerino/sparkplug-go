@@ -22,11 +22,13 @@ Esta aplicación implementa:
 - Sistema extensible de drivers para múltiples protocolos industriales
 - Conversión de datos de protocolos industriales a Sparkplug B
 - Hot-reload de configuraciones sin reinicio
+- Store & forward: buffer en disco (BBolt) que conserva los datos durante cortes de conexión y los reenvía en orden al reconectar
 - Soporte actual para:
   - **Modbus** (TCP/RTU) - ✅ Implementado
   - **OPC-UA** - ✅ Implementado
-  - **DNP3** - 📋 Planificado
-  - **Siemens S7** - 📋 Planificado
+  - **OPC-DA** (KEPServerEX, solo Windows) - ✅ Implementado
+  - **DNP3** (maestro por polling, lecturas y comandos CROB/analógicos) - ✅ Implementado
+  - **Siemens S7** (DBs, entradas/salidas y marcas, lectura y escritura) - ✅ Implementado
   - **EtherNet/IP** - 📋 Planificado
 
 ## Arquitectura
