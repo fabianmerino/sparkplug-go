@@ -9,25 +9,27 @@ Go implementation of a Sparkplug v3.0 **Primary Host Application** and **Edge of
 ## Commands
 
 ```bash
-make build          # Build host app to ./build/sparkplug-host
+make build          # Build host app to ./build/sparkplug-host (via the host module)
 make run            # Build and run the host app (creates data/ dir)
-make test           # go test -v ./...
-make deps           # go mod tidy && go mod download
+make test           # Loops core, host, edge, config-server with GOWORK=off go test -v ./...
+make deps           # Loops core, host, edge, config-server with GOWORK=off go mod tidy && go mod download
 make docker-build   # Build Docker image
 make docker-run     # Run container with mounted config/ and data/
 ```
 
+This is a multi-module workspace (`go.work` at the repo root, `use`-ing `core/`, `host/`, `edge/`, `config-server/`). Local dev works across modules without `replace` directives. Each service's `go.mod` pins `core` to a tagged version (e.g. `core/v0.1.0`); CI/per-module builds use `GOWORK=off` so they validate against that published `core` requirement rather than the local workspace copy.
+
 Other entry points (not covered by the Makefile):
 
 ```bash
-go build -o build/edge-node ./cmd/edge-node          # Edge Node with industrial drivers
-go build -o build/config-server ./cmd/config-server  # GoFr-based config admin server + dashboard
+go build -o build/edge-node ./edge/cmd/edge-node                  # Edge Node with industrial drivers
+go build -o build/config-server ./config-server/cmd/config-server # GoFr-based config admin server + dashboard
 ```
 
 Run a single test:
 
 ```bash
-go test -v -run TestName ./internal/adapters/primary/rest/gin/
+cd host && GOWORK=off go test -v -run TestName ./adapters/primary/rest/gin/
 ```
 
 `.air.toml` exists for live-reload development with [air](https://github.com/air-verse/air) (`air` from the repo root).
