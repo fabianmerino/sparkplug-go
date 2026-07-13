@@ -14,8 +14,8 @@ import (
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/core/config"
-	resthandler "github.com/fabianmerino/sparkplug-go/internal/adapters/primary/rest/gin"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/primary/websocket"
+	resthandler "github.com/fabianmerino/sparkplug-go/host/adapters/primary/rest/gin"
+	"github.com/fabianmerino/sparkplug-go/host/adapters/primary/websocket"
 	"github.com/gin-gonic/gin"
 )
 

@@ -2,15 +2,13 @@ FROM golang:1.26-alpine AS builder
 
 WORKDIR /go/src/app
 
-# Copy go.mod and go.sum
-COPY go.mod go.sum ./
-RUN go mod download
-
 # Copy source code
 COPY . .
 
 # Build
-RUN CGO_ENABLED=0 GOOS=linux go build -o /go/bin/sparkplug-host ./cmd/sparkplug-host
+WORKDIR /go/src/app/host
+RUN GOWORK=off go mod download
+RUN CGO_ENABLED=0 GOOS=linux GOWORK=off go build -o /go/bin/sparkplug-host ./cmd/sparkplug-host
 
 # Final image
 FROM alpine:latest
