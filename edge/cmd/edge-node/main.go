@@ -12,13 +12,13 @@ import (
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/dnp3"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/drivers"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/modbus"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/opcda"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/opcua"
-	"github.com/fabianmerino/sparkplug-go/internal/adapters/secondary/s7"
-	"github.com/fabianmerino/sparkplug-go/internal/config"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/dnp3"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/drivers"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/modbus"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/opcda"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/opcua"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/s7"
+	"github.com/fabianmerino/sparkplug-go/edge/config"
 )
 
 func main() {

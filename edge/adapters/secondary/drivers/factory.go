@@ -4,8 +4,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/fabianmerino/sparkplug-go/internal/config"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
+	"github.com/fabianmerino/sparkplug-go/edge/config"
 )
 
 // DriverConstructor is a function that creates a new driver instance
