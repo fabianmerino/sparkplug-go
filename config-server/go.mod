@@ -4,7 +4,7 @@ module github.com/fabianmerino/sparkplug-go/config-server
 go 1.26.0
 
 require (
-	github.com/fabianmerino/sparkplug-go/core v0.0.0-00010101000000-000000000000
+	github.com/fabianmerino/sparkplug-go/core v0.1.0
 	gofr.dev v1.55.0
 )
 
@@ -123,5 +123,3 @@ require (
 	modernc.org/memory v1.11.0 // indirect
 	modernc.org/sqlite v1.46.1 // indirect
 )
-
-replace github.com/fabianmerino/sparkplug-go/core => ../core

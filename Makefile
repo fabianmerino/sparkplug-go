@@ -10,7 +10,7 @@ DATA_DIR=data
 # Build settings
 LDFLAGS=-ldflags "-s -w"
 
-.PHONY: all build clean run
+.PHONY: all build clean run install test deps docker-build docker-run
 
 all: clean build
 
@@ -38,12 +38,17 @@ install: build
 
 test:
 	@echo "Running tests..."
-	@$(GO) test -v ./...
+	@for mod in core host edge config-server; do \
+		echo "--- testing $$mod ---"; \
+		(cd $$mod && GOWORK=off $(GO) test -v ./...) || exit 1; \
+	done
 
 deps:
 	@echo "Installing dependencies..."
-	@$(GO) mod tidy
-	@$(GO) mod download
+	@for mod in core host edge config-server; do \
+		echo "--- $$mod ---"; \
+		(cd $$mod && GOWORK=off $(GO) mod tidy && GOWORK=off $(GO) mod download) || exit 1; \
+	done
 
 # Docker
 docker-build:
