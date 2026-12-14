@@ -175,3 +175,16 @@ func TestUnsupportedTypeDoesNotFailPayload(t *testing.T) {
 	assert.Equal(t, domain.MetricDataTypeUnknown, decoded[0].DataType)
 	assert.Equal(t, true, decoded[1].Value)
 }
+
+func TestRoundtripMetricProperties(t *testing.T) {
+	_, decoded := roundtrip(t, []ports.MetricPayload{
+		{Name: "setpoint", DataType: "Int16", Value: int16(5), Properties: &ports.MetricProperties{Writable: true, Unit: "°C", Description: "Target"}},
+		{Name: "temp", DataType: "Float", Value: float32(1), Properties: &ports.MetricProperties{}},
+		{Name: "plain", DataType: "Float", Value: float32(1)},
+	}, EncodeOptions{})
+	require.Len(t, decoded, 3)
+	assert.Equal(t, &ports.MetricProperties{Writable: true, Unit: "°C", Description: "Target"}, decoded[0].Properties)
+	assert.Equal(t, &ports.MetricProperties{}, decoded[1].Properties, "writable=false is still announced")
+	assert.Nil(t, decoded[2].Properties, "no PropertySet without properties")
+	assert.Equal(t, decoded[0].Properties, decoded[0].ToMetricPayload().Properties)
+}

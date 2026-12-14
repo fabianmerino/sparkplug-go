@@ -391,17 +391,20 @@ func (d *deviceState) birthMetrics() []ports.MetricPayload {
 	out := make([]ports.MetricPayload, 0, len(d.spec.Metrics))
 	for _, info := range d.spec.Metrics {
 		dt := string(domain.ParseMetricDataType(string(info.DataType)))
+		props := &ports.MetricProperties{Writable: info.Writable, Unit: info.Unit, Description: info.Description}
 		if last, ok := d.last[info.Name]; ok {
 			last.DataType = dt
 			last.IsHistorical = false
+			last.Properties = props
 			out = append(out, last)
 			continue
 		}
 		out = append(out, ports.MetricPayload{
-			Name:      info.Name,
-			DataType:  dt,
-			Value:     nil,
-			Timestamp: time.Now().UnixMilli(),
+			Name:       info.Name,
+			DataType:   dt,
+			Value:      nil,
+			Timestamp:  time.Now().UnixMilli(),
+			Properties: props,
 		})
 	}
 	return out

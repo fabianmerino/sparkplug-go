@@ -292,3 +292,26 @@ func countOf(entries []string, v string) int {
 	}
 	return n
 }
+
+func TestDBIRTHAnnouncesMetricProperties(t *testing.T) {
+	f := newFake()
+	f.setOnline(true)
+	devs := twoDevices(nil)
+	devs[0].Metrics[1].Unit = "rpm"
+	s := New(f, Options{RetryMin: 10 * time.Millisecond})
+	require.NoError(t, s.SetInventory(devs))
+	s.Start()
+	t.Cleanup(s.Stop)
+	f.birth(mqtt.BirthOnConnect)
+	waitReady(t, s)
+
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	require.NotEmpty(t, f.births)
+	sp := f.births[0]["setpoint"]
+	require.NotNil(t, sp.Properties)
+	assert.True(t, sp.Properties.Writable)
+	assert.Equal(t, "rpm", sp.Properties.Unit)
+	require.NotNil(t, f.births[0]["temp"].Properties)
+	assert.False(t, f.births[0]["temp"].Properties.Writable)
+}

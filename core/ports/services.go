@@ -21,6 +21,18 @@ type MetricPayload struct {
 	// replayed (e.g. store & forward); consumers must not treat it as the
 	// current value.
 	IsHistorical bool `json:"isHistorical,omitempty"`
+	// Properties is the metric metadata announced in a birth (Sparkplug
+	// PropertySet). Nil in data messages and commands.
+	Properties *MetricProperties `json:"properties,omitempty"`
+}
+
+// MetricProperties is the metadata a birth declares for a metric, carried
+// in the Sparkplug PropertySet under the keys "writable", "engUnit" and
+// "description".
+type MetricProperties struct {
+	Writable    bool   `json:"writable"`
+	Unit        string `json:"unit,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // SparkplugService defines the interface for Sparkplug operations
