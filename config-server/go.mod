@@ -4,7 +4,7 @@ module github.com/fabianmerino/sparkplug-go/config-server
 go 1.26.0
 
 require (
-	github.com/fabianmerino/sparkplug-go/core v0.1.1-0.20261214083345-b040898dbba2
+	github.com/fabianmerino/sparkplug-go/core v0.2.0
 	github.com/stretchr/testify v1.11.1
 	gofr.dev v1.55.0
 )
