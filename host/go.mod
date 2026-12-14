@@ -4,7 +4,7 @@ module github.com/fabianmerino/sparkplug-go/host
 go 1.26.0
 
 require (
-	github.com/fabianmerino/sparkplug-go/core v0.1.0
+	github.com/fabianmerino/sparkplug-go/core v0.1.1-0.20261214072038-981d49e8c667
 	github.com/gin-gonic/gin v1.12.0
 	github.com/gorilla/websocket v1.5.3
 	github.com/stretchr/testify v1.11.1

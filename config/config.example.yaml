@@ -1,0 +1,48 @@
+# Sparkplug Go configuration example.
+#
+# Copy to config/config.yaml (ignored by Git) and adapt, or point
+# SPARKPLUG_CONFIG_FILE at another file. Every value can be overridden with
+# environment variables (SPARKPLUG_MQTT_BROKER_URL, SPARKPLUG_SERVER_PORT,
+# SPARKPLUG_STORAGE_PATH, SPARKPLUG_GROUP_ID, ...): environment > file > defaults.
+
+server:
+  port: 8080 # HTTP port of the Primary Host (REST + WebSocket)
+
+mqtt:
+  broker_url: tcp://localhost:1883
+  client_id: sparkplug-host-app # the Edge Node appends "-edge"
+  username: ""
+  password: ""
+  qos: 1
+
+storage:
+  type: bbolt # bbolt (persistent) or memory
+  path: data/sparkplug.db
+  stale_threshold: 5m
+
+sparkplug:
+  group_id: SparkplugGroup # group of the Edge Node
+  edge_node_id: EdgeNode1 # Edge Node ID
+  host_app_id: sparkplug-host-app-instance-1 # Primary Host ID (STATE topic)
+  auto-discoverable: true # Primary Host: create nodes on NBIRTH and request rebirths
+
+# Edge Node only (ignored by the Primary Host and the config server).
+edge_node:
+  enabled: false
+  hot_reload: true # reload driver files on change (validated, with rollback)
+  drivers:
+    - type: modbus
+      config_file: config/modbus_devices.yaml
+    # - type: opcua
+    #   config_file: config/opcua_devices.yaml
+    # - type: s7
+    #   config_file: config/s7_config.yaml
+    # - type: dnp3
+    #   config_file: config/dnp3_devices.yaml
+    # - type: opcda # Windows only
+    #   config_file: config/opcda_config.yaml
+  store_forward:
+    enabled: true
+    path: data/edge_buffer.db
+    max_messages: 100000
+    flush_interval: 5s
