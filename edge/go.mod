@@ -5,7 +5,7 @@ go 1.26.0
 
 require (
 	github.com/BurntSushi/toml v1.6.0
-	github.com/fabianmerino/sparkplug-go/core v0.1.1-0.20261214081835-668a454fbb5d
+	github.com/fabianmerino/sparkplug-go/core v0.1.1-0.20261214083345-b040898dbba2
 	github.com/fsnotify/fsnotify v1.9.0
 	github.com/go-playground/validator/v10 v10.30.1
 	github.com/gopcua/opcua v0.8.0

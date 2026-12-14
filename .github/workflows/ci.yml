@@ -86,15 +86,16 @@ jobs:
           docker run -d --name broker --network sp eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
           docker run -d --name host --network sp -p 8080:8080 \
             -e SPARKPLUG_MQTT_BROKER_URL=tcp://broker:1883 \
-            -e SPARKPLUG_HOST_APP_ID=ci-host sparkplug-host:ci
-      - name: host answers the node listing
+            -e SPARKPLUG_HOST_APP_ID=ci-host \
+            -e SPARKPLUG_AUTH_ADMIN_PASSWORD=ci-admin-pass sparkplug-host:ci
+      - name: host answers the node listing (authenticated)
         run: |
           for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8080/api/nodes; then exit 0; fi
+            if curl -fsS -u admin:ci-admin-pass http://localhost:8080/api/nodes; then break; fi
+            if [ "$i" = 30 ]; then docker logs host; exit 1; fi
             sleep 1
           done
-          docker logs host
-          exit 1
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/nodes)" = 401
       - name: environment override took effect
         run: docker logs host 2>&1 | grep -q "spBv1.0/STATE/ci-host"
       - if: always()

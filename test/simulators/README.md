@@ -45,9 +45,11 @@ sudo python s7_server.py
 Usa un directorio de trabajo con `config/config.yaml` copiado de [config.example.yaml](../../config/config.example.yaml), con `edge_node.enabled: true` y los cuatro drivers descomentados:
 
 ```bash
-./build/sparkplug-host     # REST/WS en :8080
+SPARKPLUG_AUTH_ADMIN_PASSWORD=admin-secret ./build/sparkplug-host   # consola, REST y WS en :8080
 ./build/edge-node
 ```
+
+La primera vez, `SPARKPLUG_AUTH_ADMIN_PASSWORD` crea el usuario `admin` (solo si no existe ninguno). La API acepta la cookie de sesión de la consola o credenciales Basic, que es lo que usan los `curl` de abajo (`A=admin:admin-secret`).
 
 En el log del Edge deben aparecer los cuatro drivers `started`, el NBIRTH y un DBIRTH por dispositivo (`modsim001`, `demo_server`, `S7-1200`, `substation_01`).
 
@@ -56,9 +58,11 @@ En el log del Edge deben aparecer los cuatro drivers `started`, el NBIRTH y un D
 ### Lecturas
 
 ```bash
-curl -s localhost:8080/api/nodes
-curl -s localhost:8080/api/devices
-curl -s localhost:8080/api/metrics
+A=admin:admin-secret
+curl -s -u $A localhost:8080/api/summary
+curl -s -u $A localhost:8080/api/nodes
+curl -s -u $A localhost:8080/api/devices
+curl -s -u $A "localhost:8080/api/metrics?device=modsim001&writable=true"
 ```
 
 Los cuatro dispositivos deben estar `ONLINE` y las métricas deben coincidir con los simuladores (por ejemplo `holding_reg09 = 70000`, `BatchNumber = BATCH-001`). El estado de cada driver está en las métricas de nodo `Drivers/<nombre>/{Type,Status,Connected,LastError}`.
@@ -66,7 +70,7 @@ Los cuatro dispositivos deben estar `ONLINE` y las métricas deben coincidir con
 ### Escrituras (DCMD)
 
 ```bash
-cmd() { curl -s -X POST localhost:8080/api/devices/command -H 'Content-Type: application/json' \
+cmd() { curl -s -u $A -X POST localhost:8080/api/devices/command -H 'Content-Type: application/json' \
   -d "{\"group_id\":\"SparkplugGroup\",\"node_id\":\"EdgeNode1\",\"device_id\":\"$1\",\"metrics\":[{\"name\":\"$2\",\"dataType\":\"$3\",\"value\":$4}]}"; }
 cmd modsim001     holding_reg01      UInt16  4321
 cmd S7-1200       BatchNumber        String  '"LOT-77"'
@@ -75,7 +79,11 @@ cmd substation_01 breaker_52_control Boolean true
 cmd substation_01 voltage_setpoint   Float   241.5
 ```
 
-Unos segundos después, `/api/metrics` muestra los valores escritos.
+Unos segundos después, `/api/metrics` muestra los valores escritos. Solo se aceptan métricas que el DBIRTH declaró `writable` (respuesta 422 si no); cada comando queda en `GET /api/audit`.
+
+### Historial
+
+`GET /api/metrics/{id}/history?from=...&to=...` devuelve las muestras registradas (BBolt, retención `history.retention`); `&format=csv` las descarga.
 
 ### Caída y recuperación de dispositivos
 
@@ -98,7 +106,7 @@ Reinicia `sparkplug-host`: carga el estado persistido (BBolt), publica `STATE` o
 
 ### WebSocket
 
-`ws://localhost:8080/ws` emite mensajes `{"type":"METRIC","payload":{...}}` en cada actualización.
+`ws://localhost:8080/ws` (misma sesión o Basic, mismo origen) emite `{"type":"METRIC","payload":{...}}` en cada actualización. Tras `{"type":"SUBSCRIBE","payload":{"batch_ms":250,"device":"modsim001"}}` recibe `METRIC_BATCH` con el último valor de cada métrica por intervalo.
 
 ## Problemas comunes
 

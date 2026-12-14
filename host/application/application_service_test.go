@@ -15,6 +15,7 @@ import (
 type fakeSparkplug struct {
 	ports.Sealed
 	rebirths []string
+	commands [][]ports.MetricPayload
 	fail     error
 }
 
@@ -29,9 +30,13 @@ func (f *fakeSparkplug) HandleDeviceDeath(string, string, string) error { return
 func (f *fakeSparkplug) HandleMetricUpdate(string, string, string, string, domain.MetricDataType, any) error {
 	return nil
 }
-func (f *fakeSparkplug) SendNodeCommand(string, string, []ports.MetricPayload) error { return nil }
-func (f *fakeSparkplug) SendDeviceCommand(string, string, string, []ports.MetricPayload) error {
-	return nil
+func (f *fakeSparkplug) SendNodeCommand(_, _ string, m []ports.MetricPayload) error {
+	f.commands = append(f.commands, m)
+	return f.fail
+}
+func (f *fakeSparkplug) SendDeviceCommand(_, _, _ string, m []ports.MetricPayload) error {
+	f.commands = append(f.commands, m)
+	return f.fail
 }
 func (f *fakeSparkplug) SendDeviceRebirthCommand(g, n, d string) error {
 	f.rebirths = append(f.rebirths, g+"/"+n+"/"+d)

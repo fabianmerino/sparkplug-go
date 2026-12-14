@@ -1,0 +1,669 @@
+openapi: 3.1.0
+info:
+  title: Sparkplug Primary Host API
+  version: 1.0.0
+  description: |
+    REST API of the Sparkplug Primary Host. Authenticate with the session
+    cookie set by POST /api/auth/login (browser; unsafe methods must send the
+    X-CSRF-Token header with the csrf_token of the session) or with HTTP
+    Basic credentials (scripts). Roles: viewer < operator < admin.
+    Live updates are pushed on the WebSocket at /ws (see the package
+    documentation of host/adapters/primary/websocket).
+servers:
+  - url: /
+security:
+  - cookieAuth: []
+  - basicAuth: []
+tags:
+  - name: auth
+  - name: plant
+  - name: commands
+  - name: history
+  - name: admin
+paths:
+  /health:
+    get:
+      tags: [plant]
+      summary: Liveness probe
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  status: { type: string }
+  /api/info:
+    get:
+      tags: [auth]
+      summary: Public console information for the login page
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Info" }
+  /api/openapi.yaml:
+    get:
+      tags: [auth]
+      summary: This document
+      security: []
+      responses:
+        "200":
+          description: OK
+          content:
+            application/yaml:
+              schema: { type: string }
+  /api/auth/login:
+    post:
+      tags: [auth]
+      summary: Open a session (sets the sp_session cookie)
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LoginRequest" }
+      responses:
+        "200":
+          description: Logged in
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "400": { $ref: "#/components/responses/Error" }
+        "401": { $ref: "#/components/responses/Error" }
+        "429": { $ref: "#/components/responses/Error" }
+  /api/auth/logout:
+    post:
+      tags: [auth]
+      summary: End the cookie session
+      security: []
+      responses:
+        "204": { description: Logged out }
+  /api/auth/me:
+    get:
+      tags: [auth]
+      summary: The caller's session
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "401": { $ref: "#/components/responses/Error" }
+  /api/auth/password:
+    post:
+      tags: [auth]
+      summary: Change the caller's password (other sessions are closed)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PasswordChangeRequest" }
+      responses:
+        "200":
+          description: Changed; a fresh session cookie is set
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Session" }
+        "204": { description: Changed (Basic auth) }
+        "403": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/host:
+    get:
+      tags: [plant]
+      summary: Primary Host instance information (viewer)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Host" }
+  /api/summary:
+    get:
+      tags: [plant]
+      summary: Counts of nodes, devices and metrics by status (viewer)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Summary" }
+  /api/nodes:
+    get:
+      tags: [plant]
+      summary: List Edge Nodes (viewer)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Node" }
+    post:
+      tags: [commands]
+      summary: Register a node and request its rebirth (operator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NodeRef" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  node: { $ref: "#/components/schemas/Node" }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/nodes/{nodeID}:
+    get:
+      tags: [plant]
+      summary: Get a node by its id (viewer)
+      parameters:
+        - { name: nodeID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Node" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/nodes/command:
+    post:
+      tags: [commands]
+      summary: Send an NCMD (operator)
+      description: Metrics must be declared writable by the NBIRTH unless commands.require_writable is false. Node Control/* metrics are always allowed.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NodeCommandRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Command" }
+        "400": { $ref: "#/components/responses/Command" }
+        "422": { $ref: "#/components/responses/Command" }
+        "502": { $ref: "#/components/responses/Command" }
+  /api/nodes/rebirth:
+    post:
+      tags: [commands]
+      summary: Ask a node to republish its births (operator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/NodeRef" }
+      responses:
+        "200": { $ref: "#/components/responses/Command" }
+        "400": { $ref: "#/components/responses/Command" }
+        "502": { $ref: "#/components/responses/Command" }
+  /api/devices:
+    get:
+      tags: [plant]
+      summary: List devices (viewer)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Device" }
+    post:
+      tags: [commands]
+      summary: Register a device and request its rebirth (operator)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceRef" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+                  device: { $ref: "#/components/schemas/Device" }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/devices/{deviceID}:
+    get:
+      tags: [plant]
+      summary: Get a device by its id (viewer)
+      parameters:
+        - { name: deviceID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Device" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/devices/node/{nodeID}:
+    get:
+      tags: [plant]
+      summary: Devices of a Sparkplug node id (viewer)
+      parameters:
+        - { name: nodeID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Device" }
+  /api/devices/command:
+    post:
+      tags: [commands]
+      summary: Send a DCMD (operator)
+      description: Metrics must be declared writable by the DBIRTH unless commands.require_writable is false. dataType may be omitted for declared metrics.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/DeviceCommandRequest" }
+      responses:
+        "200": { $ref: "#/components/responses/Command" }
+        "400": { $ref: "#/components/responses/Command" }
+        "422": { $ref: "#/components/responses/Command" }
+        "502": { $ref: "#/components/responses/Command" }
+  /api/metrics:
+    get:
+      tags: [plant]
+      summary: List metrics, sorted by group, node, device and name (viewer)
+      description: Without limit or cursor every match is returned. X-Total-Count holds the number of matches; X-Next-Cursor the cursor of the next page.
+      parameters:
+        - { name: group, in: query, schema: { type: string } }
+        - { name: node, in: query, schema: { type: string } }
+        - { name: device, in: query, description: "Sparkplug device id; empty selects node metrics", schema: { type: string } }
+        - { name: q, in: query, description: Case-insensitive substring of the name, schema: { type: string } }
+        - { name: quality, in: query, schema: { $ref: "#/components/schemas/Quality" } }
+        - { name: writable, in: query, schema: { type: boolean } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 5000, default: 500 } }
+        - { name: cursor, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          headers:
+            X-Total-Count: { schema: { type: integer } }
+            X-Next-Cursor: { schema: { type: string } }
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Metric" }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/metrics/{metricID}:
+    get:
+      tags: [plant]
+      summary: Get a metric by its id (viewer)
+      parameters:
+        - { name: metricID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Metric" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/metrics/{metricID}/history:
+    get:
+      tags: [history]
+      summary: Samples of a metric over a time range (viewer)
+      description: Ranges with more than maxPoints samples are returned as min/max/avg buckets. format=csv downloads the data.
+      parameters:
+        - { name: metricID, in: path, required: true, schema: { type: string } }
+        - { name: from, in: query, description: "RFC 3339; default to - 1h", schema: { type: string, format: date-time } }
+        - { name: to, in: query, description: "RFC 3339; default now", schema: { type: string, format: date-time } }
+        - { name: maxPoints, in: query, schema: { type: integer, minimum: 1, maximum: 10000, default: 1000 } }
+        - { name: format, in: query, schema: { type: string, enum: [json, csv] } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Series" }
+            text/csv:
+              schema: { type: string }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/metrics/device/{deviceID}:
+    get:
+      tags: [plant]
+      summary: Metrics of a Sparkplug device id (viewer)
+      parameters:
+        - { name: deviceID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Metric" }
+  /api/audit:
+    get:
+      tags: [admin]
+      summary: Audit log, newest first (admin)
+      parameters:
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 100 } }
+        - { name: before, in: query, description: Entry id (paging), schema: { type: integer } }
+        - { name: action, in: query, description: Action prefix such as "command.", schema: { type: string } }
+        - { name: user, in: query, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AuditEntry" }
+        "400": { $ref: "#/components/responses/Error" }
+  /api/users:
+    get:
+      tags: [admin]
+      summary: List users (admin)
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/User" }
+    post:
+      tags: [admin]
+      summary: Create a user (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserCreateRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "400": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/users/{username}:
+    patch:
+      tags: [admin]
+      summary: Change a user's password, role or status (admin)
+      parameters:
+        - { name: username, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserUpdateRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      summary: Delete a user and close its sessions (admin)
+      parameters:
+        - { name: username, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
+        "409": { $ref: "#/components/responses/Error" }
+components:
+  securitySchemes:
+    cookieAuth: { type: apiKey, in: cookie, name: sp_session }
+    basicAuth: { type: http, scheme: basic }
+  responses:
+    Error:
+      description: Error
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Command:
+      description: Command result
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/CommandResponse" }
+  schemas:
+    Error:
+      type: object
+      required: [error]
+      properties:
+        error: { type: string }
+    Role:
+      type: string
+      enum: [viewer, operator, admin]
+    Status:
+      type: string
+      enum: [ONLINE, OFFLINE, STALE]
+    Quality:
+      type: string
+      enum: [GOOD, STALE, BAD]
+    Info:
+      type: object
+      required: [title, version, auth_enabled]
+      properties:
+        title: { type: string }
+        version: { type: string }
+        auth_enabled: { type: boolean }
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username: { type: string }
+        password: { type: string }
+    PasswordChangeRequest:
+      type: object
+      required: [current_password, new_password]
+      properties:
+        current_password: { type: string }
+        new_password: { type: string, minLength: 8 }
+    Session:
+      type: object
+      required: [username, role]
+      properties:
+        username: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        csrf_token: { type: string }
+        expires_at: { type: string, format: date-time }
+    Host:
+      type: object
+      required: [title, version, host_app_id, broker_url, mqtt_connected, started_at, uptime_seconds, storage_type, auth_enabled, history_enabled]
+      properties:
+        title: { type: string }
+        version: { type: string }
+        host_app_id: { type: string }
+        broker_url: { type: string }
+        mqtt_connected: { type: boolean }
+        started_at: { type: string, format: date-time }
+        uptime_seconds: { type: integer }
+        storage_type: { type: string }
+        auth_enabled: { type: boolean }
+        history_enabled: { type: boolean }
+    StatusCount:
+      type: object
+      required: [total, online, offline, stale]
+      properties:
+        total: { type: integer }
+        online: { type: integer }
+        offline: { type: integer }
+        stale: { type: integer }
+    Summary:
+      type: object
+      required: [groups, nodes, devices, metrics]
+      properties:
+        groups: { type: array, items: { type: string } }
+        nodes: { $ref: "#/components/schemas/StatusCount" }
+        devices: { $ref: "#/components/schemas/StatusCount" }
+        metrics:
+          type: object
+          required: [total, good, stale, bad, writable]
+          properties:
+            total: { type: integer }
+            good: { type: integer }
+            stale: { type: integer }
+            bad: { type: integer }
+            writable: { type: integer }
+    Node:
+      type: object
+      required: [id, group_id, node_id, status, device_ids, birth_time, last_seen]
+      properties:
+        id: { type: string }
+        group_id: { type: string }
+        node_id: { type: string }
+        status: { $ref: "#/components/schemas/Status" }
+        device_ids: { type: [array, "null"], items: { type: string } }
+        birth_time: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+    Device:
+      type: object
+      required: [id, group_id, node_id, device_id, status, metric_ids, birth_time, last_seen]
+      properties:
+        id: { type: string }
+        group_id: { type: string }
+        node_id: { type: string }
+        device_id: { type: string }
+        status: { $ref: "#/components/schemas/Status" }
+        metric_ids: { type: [array, "null"], items: { type: string } }
+        birth_time: { type: string, format: date-time }
+        last_seen: { type: string, format: date-time }
+    Metric:
+      type: object
+      required: [id, group_id, node_id, device_id, name, data_type, value, timestamp, quality, writable]
+      properties:
+        id: { type: string }
+        group_id: { type: string }
+        node_id: { type: string }
+        device_id: { type: string, description: Empty for node metrics }
+        name: { type: string }
+        data_type: { type: string }
+        value: { description: Number, boolean, string or null }
+        timestamp: { type: string, format: date-time }
+        quality: { $ref: "#/components/schemas/Quality" }
+        writable: { type: boolean }
+        unit: { type: string }
+        description: { type: string }
+    MetricWrite:
+      type: object
+      required: [name, value]
+      properties:
+        name: { type: string }
+        dataType: { type: string, description: Optional for metrics declared in a birth }
+        value: {}
+    NodeRef:
+      type: object
+      required: [group_id, node_id]
+      properties:
+        group_id: { type: string }
+        node_id: { type: string }
+    DeviceRef:
+      type: object
+      required: [group_id, node_id, device_id]
+      properties:
+        group_id: { type: string }
+        node_id: { type: string }
+        device_id: { type: string }
+    NodeCommandRequest:
+      type: object
+      required: [group_id, node_id, metrics]
+      properties:
+        group_id: { type: string }
+        node_id: { type: string }
+        metrics: { type: array, items: { $ref: "#/components/schemas/MetricWrite" } }
+    DeviceCommandRequest:
+      type: object
+      required: [group_id, node_id, device_id, metrics]
+      properties:
+        group_id: { type: string }
+        node_id: { type: string }
+        device_id: { type: string }
+        metrics: { type: array, items: { $ref: "#/components/schemas/MetricWrite" } }
+    CommandResponse:
+      type: object
+      required: [success, message]
+      properties:
+        success: { type: boolean }
+        message: { type: string }
+    Point:
+      type: object
+      required: [t, v]
+      properties:
+        t: { type: string, format: date-time }
+        v: { type: [number, "null"] }
+        s: { type: string }
+        gap: { type: boolean }
+    Bucket:
+      type: object
+      required: [t, min, max, avg, count]
+      properties:
+        t: { type: string, format: date-time }
+        min: { type: number }
+        max: { type: number }
+        avg: { type: number }
+        count: { type: integer }
+    Series:
+      type: object
+      required: [metric_id, from, to, downsampled, points, total]
+      properties:
+        metric_id: { type: string }
+        from: { type: string, format: date-time }
+        to: { type: string, format: date-time }
+        downsampled: { type: boolean }
+        points: { type: array, items: { $ref: "#/components/schemas/Point" } }
+        buckets: { type: array, items: { $ref: "#/components/schemas/Bucket" } }
+        total: { type: integer }
+    AuditEntry:
+      type: object
+      required: [id, time, username, action, success]
+      properties:
+        id: { type: integer }
+        time: { type: string, format: date-time }
+        username: { type: string }
+        role: { type: string }
+        source: { type: string }
+        remote_addr: { type: string }
+        action: { type: string }
+        target: { type: string }
+        details: {}
+        success: { type: boolean }
+        error: { type: string }
+    User:
+      type: object
+      required: [username, role, disabled, created_at, updated_at]
+      properties:
+        username: { type: string }
+        role: { $ref: "#/components/schemas/Role" }
+        disabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+    UserCreateRequest:
+      type: object
+      required: [username, password, role]
+      properties:
+        username: { type: string }
+        password: { type: string, minLength: 8 }
+        role: { $ref: "#/components/schemas/Role" }
+    UserUpdateRequest:
+      type: object
+      properties:
+        password: { type: string, minLength: 8 }
+        role: { $ref: "#/components/schemas/Role" }
+        disabled: { type: boolean }

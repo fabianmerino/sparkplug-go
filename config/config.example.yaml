@@ -26,6 +26,34 @@ sparkplug:
   host_app_id: sparkplug-host-app-instance-1 # Primary Host ID (STATE topic)
   auto-discoverable: true # Primary Host: create nodes on NBIRTH and request rebirths
 
+# Primary Host only: web console, authentication, history and commands.
+web:
+  enabled: true # serve the web console at / (when built with it)
+  title: Sparkplug Console
+  # allowed_origins: [http://localhost:5173] # extra WebSocket origins (Vite dev server)
+
+auth:
+  enabled: true # require a login for the API, WebSocket and console
+  session_ttl: 12h # idle lifetime of a session
+  secure_cookie: false # set true when served over HTTPS
+  admin_username: admin
+  # First admin, created only when no user exists. Prefer the environment
+  # (SPARKPLUG_AUTH_ADMIN_PASSWORD) or `sparkplug-host user add`, and remove
+  # it once the account exists.
+  admin_password: ""
+
+console:
+  path: data/console.db # users, sessions and audit log
+  audit_max_entries: 100000
+
+history:
+  enabled: true
+  path: data/history.db
+  retention: 168h # samples older than this are deleted
+
+commands:
+  require_writable: true # writes only to metrics a birth declared writable
+
 # Edge Node only (ignored by the Primary Host and the config server).
 edge_node:
   enabled: false
