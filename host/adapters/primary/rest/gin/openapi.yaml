@@ -369,6 +369,43 @@ paths:
                 type: array
                 items: { $ref: "#/components/schemas/AuditEntry" }
         "400": { $ref: "#/components/responses/Error" }
+  /api/config-server/{path}:
+    get:
+      tags: [admin]
+      summary: Read from the configuration server (admin); path "status" reports reachability
+      parameters:
+        - { name: path, in: path, required: true, description: "Remainder of the config server path (settings, settings/{key}, reload, export, import, status...)", schema: { type: string } }
+      responses:
+        "200": { description: "Config server response, passed through ({data: ...} or {error: ...})" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [admin]
+      summary: Write to the configuration server (admin, audited as config.change)
+      parameters:
+        - { name: path, in: path, required: true, description: "Remainder of the config server path (settings, settings/{key}, reload, export, import, status...)", schema: { type: string } }
+      responses:
+        "200": { description: "Config server response, passed through ({data: ...} or {error: ...})" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+    put:
+      tags: [admin]
+      summary: Update on the configuration server (admin, audited)
+      parameters:
+        - { name: path, in: path, required: true, description: "Remainder of the config server path (settings, settings/{key}, reload, export, import, status...)", schema: { type: string } }
+      responses:
+        "200": { description: "Config server response, passed through ({data: ...} or {error: ...})" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [admin]
+      summary: Delete on the configuration server (admin, audited)
+      parameters:
+        - { name: path, in: path, required: true, description: "Remainder of the config server path (settings, settings/{key}, reload, export, import, status...)", schema: { type: string } }
+      responses:
+        "200": { description: "Config server response, passed through ({data: ...} or {error: ...})" }
+        "404": { $ref: "#/components/responses/Error" }
+        "502": { $ref: "#/components/responses/Error" }
   /api/users:
     get:
       tags: [admin]
@@ -459,11 +496,12 @@ components:
       enum: [GOOD, STALE, BAD]
     Info:
       type: object
-      required: [title, version, auth_enabled]
+      required: [title, version, auth_enabled, config_server]
       properties:
         title: { type: string }
         version: { type: string }
         auth_enabled: { type: boolean }
+        config_server: { type: boolean, description: True when config_server.url is set }
     LoginRequest:
       type: object
       required: [username, password]

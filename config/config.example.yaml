@@ -57,6 +57,12 @@ history:
   # url: postgres://user:password@localhost:5432/sparkplug # or SPARKPLUG_HISTORY_URL
   # compress_after: 48h
 
+# Configuration server (config-server binary) behind the console's
+# Configuration screen. The host proxies it for admins only and audits every
+# change; keep the config server itself reachable only from the host.
+config_server:
+  url: "" # e.g. http://localhost:8081
+
 commands:
   require_writable: true # writes only to metrics a birth declared writable
 
@@ -64,6 +70,10 @@ commands:
 edge_node:
   enabled: false
   hot_reload: true # reload driver files on change (validated, with rollback)
+  # Publish each driver file as node metrics so the console can show it
+  # (read) or replace it (write: validated by the driver, previous file kept
+  # on rejection). off by default: the files can hold credentials.
+  remote_config: off
   drivers:
     - type: modbus
       config_file: config/modbus_devices.yaml

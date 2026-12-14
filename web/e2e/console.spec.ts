@@ -123,3 +123,88 @@ test("operator requests a rebirth and the node republishes its birth", async ({ 
   await expect(birth).not.toHaveText(before ?? "", { timeout: 15_000 });
   await expect(page.getByText("En línea").first()).toBeVisible();
 });
+
+test("admin edits a server setting, sees its history and reloads", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin/config");
+  const table = page.getByTestId("settings-table");
+  const row = table.getByRole("row").filter({ hasText: /^logging\.level/ });
+  await row.getByRole("button", { name: "Editar" }).click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Valor").selectOption("debug");
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  await expect(row).toContainText("debug");
+
+  await row.getByRole("button", { name: "Historial de cambios" }).click();
+  await expect(page.getByTestId("changelog")).toContainText("debug");
+  await page.keyboard.press("Escape");
+
+  // Saved is not applied: the reload reports what happened.
+  await page.getByRole("button", { name: "Aplicar (recargar)" }).click();
+  await expect(page.getByTestId("reload-result")).toBeVisible();
+
+  // Restore the default and check the change is audited.
+  await row.getByRole("button", { name: "Restablecer" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirmar" }).click();
+  await expect(row).toContainText("info");
+  await page.goto("/events");
+  await page.getByRole("tab", { name: "Auditoría" }).click();
+  await expect(page.getByTestId("audit-table")).toContainText("config.change");
+});
+
+test("admin edits a driver file: valid is applied, invalid is rejected", async ({ page }) => {
+  await login(page);
+  await page.goto("/admin/config");
+  await page.getByRole("tab", { name: "Drivers del Edge" }).click();
+  const card = page.locator('[data-testid^="driver-"]').first();
+  const editor = card.getByRole("textbox");
+  const original = await editor.inputValue();
+
+  await editor.fill(`${original}\n# edited by e2e ${Date.now()}\n`);
+  await card.getByRole("button", { name: "Validar y aplicar" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirmar" }).click();
+  await expect(card.getByText("Aplicado por el driver")).toBeVisible({ timeout: 20_000 });
+
+  await editor.fill("devices: [[[not yaml");
+  await card.getByRole("button", { name: "Validar y aplicar" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirmar" }).click();
+  await expect(card.getByRole("alert")).toContainText("Rechazado por el driver", { timeout: 20_000 });
+  await expect(card.getByRole("alert")).toContainText("previous configuration kept");
+  // The previous (valid) file is still the running one.
+  await expect(card.getByText("RUNNING")).toBeVisible();
+});
+
+test("viewers and operators cannot reach the configuration API", async ({ page, request }) => {
+  await login(page);
+  await page.goto("/admin/users");
+  const name = `op${Date.now().toString(36)}`;
+  await page.getByRole("button", { name: "Nuevo usuario" }).click();
+  const dlg = page.getByRole("dialog");
+  await dlg.getByLabel("Usuario").fill(name);
+  await dlg.getByLabel("Contraseña").fill("operator-pass-1");
+  await dlg.getByLabel("Rol").selectOption("operator");
+  await dlg.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByTestId("users-table")).toContainText(name);
+
+  const basic = `Basic ${Buffer.from(`${name}:operator-pass-1`).toString("base64")}`;
+  const res = await request.get("/api/config-server/settings", { headers: { Authorization: basic } });
+  expect(res.status()).toBe(403);
+  // An operator cannot write a driver file through the command API either.
+  const cmd = await request.post("/api/nodes/command", {
+    headers: { Authorization: basic },
+    data: {
+      group_id: device.group,
+      node_id: device.node,
+      metrics: [{ name: "Drivers/x/Config", dataType: "String", value: "a: 1" }],
+    },
+  });
+  expect(cmd.status()).toBe(403);
+
+  await page
+    .getByTestId("users-table")
+    .getByRole("row")
+    .filter({ hasText: name })
+    .getByRole("button", { name: "Eliminar" })
+    .click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar" }).click();
+});

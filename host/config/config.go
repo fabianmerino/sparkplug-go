@@ -16,11 +16,14 @@ import (
 
 // Config holds the host-specific settings.
 type Config struct {
-	Web      WebConfig      `mapstructure:"web"`
-	Auth     AuthConfig     `mapstructure:"auth"`
-	Console  ConsoleConfig  `mapstructure:"console"`
-	History  HistoryConfig  `mapstructure:"history"`
-	Commands CommandsConfig `mapstructure:"commands"`
+	Web     WebConfig     `mapstructure:"web"`
+	Auth    AuthConfig    `mapstructure:"auth"`
+	Console ConsoleConfig `mapstructure:"console"`
+	History HistoryConfig `mapstructure:"history"`
+	// ConfigServer is the base URL of the configuration server
+	// (http://host:port); empty disables the configuration screens.
+	ConfigServer ConfigServerConfig `mapstructure:"config_server"`
+	Commands     CommandsConfig     `mapstructure:"commands"`
 }
 
 // WebConfig controls the embedded web console.
@@ -62,6 +65,11 @@ type HistoryConfig struct {
 	// CompressAfter compresses older chunks (timescale; default 48h, 0 keeps
 	// the default, negative disables).
 	CompressAfter time.Duration `mapstructure:"compress_after"`
+}
+
+// ConfigServerConfig locates the configuration server.
+type ConfigServerConfig struct {
+	URL string `mapstructure:"url"`
 }
 
 // CommandsConfig controls command validation.
@@ -106,6 +114,7 @@ func Load(base *coreconfig.ConfigBase) (*Config, error) {
 		"history.path":              "SPARKPLUG_HISTORY_PATH",
 		"history.url":               "SPARKPLUG_HISTORY_URL",
 		"history.compress_after":    "SPARKPLUG_HISTORY_COMPRESS_AFTER",
+		"config_server.url":         "SPARKPLUG_CONFIG_SERVER_URL",
 		"history.retention":         "SPARKPLUG_HISTORY_RETENTION",
 		"commands.require_writable": "SPARKPLUG_COMMANDS_REQUIRE_WRITABLE",
 	} {

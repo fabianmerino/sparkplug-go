@@ -133,11 +133,12 @@ func serve() error {
 	wsHandler.SetCommands(commands)
 
 	restOpts := resthandler.Options{
-		Commands:     commands,
-		Auth:         authSvc,
-		Audit:        auditStore,
-		SecureCookie: hc.Auth.SecureCookie,
-		Info:         resthandler.InfoDTO{Title: hc.Web.Title, Version: version},
+		Commands:        commands,
+		Auth:            authSvc,
+		Audit:           auditStore,
+		SecureCookie:    hc.Auth.SecureCookie,
+		ConfigServerURL: hc.ConfigServer.URL,
+		Info:            resthandler.InfoDTO{Title: hc.Web.Title, Version: version},
 		Host: func() resthandler.HostDTO {
 			return resthandler.HostDTO{
 				HostAppID:     cfg.Sparkplug.HostAppID,

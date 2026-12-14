@@ -89,6 +89,8 @@ type InfoDTO struct {
 	Title       string `json:"title"`
 	Version     string `json:"version"`
 	AuthEnabled bool   `json:"auth_enabled"`
+	// ConfigServer is true when config_server.url is set.
+	ConfigServer bool `json:"config_server"`
 }
 
 // HostDTO describes the Primary Host instance.

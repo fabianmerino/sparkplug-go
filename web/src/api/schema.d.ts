@@ -928,6 +928,114 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/config-server/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Read from the configuration server (admin); path "status" reports reachability */
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Remainder of the config server path (settings, settings/{key}, reload, export, import, status...) */
+                    path: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Config server response, passed through ({data: ...} or {error: ...}) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        /** Update on the configuration server (admin, audited) */
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Remainder of the config server path (settings, settings/{key}, reload, export, import, status...) */
+                    path: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Config server response, passed through ({data: ...} or {error: ...}) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        /** Write to the configuration server (admin, audited as config.change) */
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Remainder of the config server path (settings, settings/{key}, reload, export, import, status...) */
+                    path: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Config server response, passed through ({data: ...} or {error: ...}) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        /** Delete on the configuration server (admin, audited) */
+        delete: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path: {
+                    /** @description Remainder of the config server path (settings, settings/{key}, reload, export, import, status...) */
+                    path: string;
+                };
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                /** @description Config server response, passed through ({data: ...} or {error: ...}) */
+                200: {
+                    headers: {
+                        [name: string]: unknown;
+                    };
+                    content?: never;
+                };
+                404: components["responses"]["Error"];
+                502: components["responses"]["Error"];
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/users": {
         parameters: {
             query?: never;
@@ -1075,6 +1183,8 @@ export interface components {
             title: string;
             version: string;
             auth_enabled: boolean;
+            /** @description True when config_server.url is set */
+            config_server: boolean;
         };
         LoginRequest: {
             username: string;

@@ -144,7 +144,7 @@ jobs:
           python-version: "3.12"
       - run: pip install "pymodbus>=3.6,<3.9"
       - name: build (console embedded)
-        run: make build-web build-host build-edge
+        run: make build-web build-host build-edge build-config-server
       - run: pnpm exec playwright install --with-deps chromium
         working-directory: web
       - name: start broker, simulator, Edge Node and Primary Host

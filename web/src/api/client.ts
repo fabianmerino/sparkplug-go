@@ -67,3 +67,37 @@ export function unwrap<T>(r: { data?: T; error?: unknown; response: Response }):
   }
   return r.data as T;
 }
+
+/**
+ * Calls the configuration server through the host proxy
+ * (/api/config-server/<path> -> <config server>/api/config/<path>). The
+ * config server wraps results as {data} and errors as {error: {message}}.
+ */
+export async function configServer<T>(
+  method: "GET" | "POST" | "PUT" | "DELETE",
+  path: string,
+  body?: unknown,
+): Promise<T> {
+  const headers: Record<string, string> = {};
+  if (body !== undefined) headers["Content-Type"] = "application/json";
+  if (!SAFE.has(method) && csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const res = await fetch(`/api/config-server/${path}`, {
+    method,
+    headers,
+    credentials: "same-origin",
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  if (res.status === 401) onUnauthorized?.();
+  const text = await res.text();
+  let json: { data?: T; error?: string | { message?: string } } = {};
+  try {
+    json = text ? JSON.parse(text) : {};
+  } catch {
+    // not JSON: fall through with the status text
+  }
+  if (!res.ok) {
+    const e = json.error;
+    throw new ApiError(res.status, (typeof e === "string" ? e : e?.message) ?? res.statusText);
+  }
+  return json.data as T;
+}

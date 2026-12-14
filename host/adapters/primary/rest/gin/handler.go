@@ -37,6 +37,9 @@ type Options struct {
 	Info InfoDTO
 	// Host returns the data of GET /api/host.
 	Host func() HostDTO
+	// ConfigServerURL enables /api/config-server/* (admin), a proxy to the
+	// configuration server's /api/config/*.
+	ConfigServerURL string
 	// History serves GET /api/metrics/{id}/history; nil disables it.
 	History HistoryReader
 }
@@ -57,6 +60,7 @@ func NewHandler(appService ports.ApplicationService, opts ...Options) *Handler {
 		h.opts.Info.Title = "Sparkplug Console"
 	}
 	h.opts.Info.AuthEnabled = h.auth != nil
+	h.opts.Info.ConfigServer = h.opts.ConfigServerURL != ""
 	return h
 }
 
@@ -198,6 +202,7 @@ func (h *Handler) SetupRoutes(router *gin.Engine) {
 	operator.POST("/devices/command", h.sendDeviceCommand)
 
 	admin := authed.Group("", RequireRole(auth.RoleAdmin))
+	h.setupConfigProxy(admin)
 	admin.GET("/audit", h.getAudit)
 	admin.GET("/users", h.listUsers)
 	admin.POST("/users", h.createUser)

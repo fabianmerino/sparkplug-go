@@ -11,6 +11,7 @@ import { keys } from "@/api/queries";
 import { allows, fetchSession, useCurrentUser } from "@/auth/session";
 import { AppShell } from "@/components/app-shell";
 import { LiveProvider } from "@/live/provider";
+import { ConfigPage } from "./admin/config";
 import { UsersPage } from "./admin/users";
 import { DevicePage } from "./device";
 import { EventsPage } from "./events";
@@ -114,9 +115,27 @@ const usersRoute = createRoute({
   ),
 });
 
+const configRoute = createRoute({
+  getParentRoute: () => appRoute,
+  path: "/admin/config",
+  component: () => (
+    <AdminOnly>
+      <ConfigPage />
+    </AdminOnly>
+  ),
+});
+
 export const routeTree = rootRoute.addChildren([
   loginRoute,
-  appRoute.addChildren([overviewRoute, nodeRoute, deviceRoute, metricRoute, eventsRoute, usersRoute]),
+  appRoute.addChildren([
+    overviewRoute,
+    nodeRoute,
+    deviceRoute,
+    metricRoute,
+    eventsRoute,
+    usersRoute,
+    configRoute,
+  ]),
 ]);
 
 export function makeRouter(queryClient: QueryClient) {

@@ -31,7 +31,7 @@ func TestOpenAPICoversEveryRoute(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	r := gin.New()
 	NewHandler(&mockAppService{}).SetupRoutes(r)
-	param := regexp.MustCompile(`:([A-Za-z]+)`)
+	param := regexp.MustCompile(`[:*]([A-Za-z]+)`)
 	registered := map[string]bool{}
 	for _, rt := range r.Routes() {
 		registered[rt.Method+" "+param.ReplaceAllString(rt.Path, "{$1}")] = true

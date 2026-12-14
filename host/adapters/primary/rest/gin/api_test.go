@@ -60,7 +60,7 @@ type apiFixture struct {
 	history *history.Recorder
 }
 
-func newAPI(t *testing.T) *apiFixture {
+func newAPI(t *testing.T, tweak ...func(*Options)) *apiFixture {
 	t.Helper()
 	gin.SetMode(gin.TestMode)
 	f := &apiFixture{t: t, sp: &fakeSparkplug{}, audit: audit.NewMemoryStore(0), metrics: repository.NewMemoryMetricRepository()}
@@ -95,14 +95,18 @@ func newAPI(t *testing.T) *apiFixture {
 		require.NoError(t, err)
 	}
 	f.history = history.NewRecorder(history.NewMemoryStore(), history.RecorderOptions{FlushInterval: time.Hour})
-	h := NewHandler(app, Options{
+	opts := Options{
 		Commands: application.NewCommandService(app, f.sp, f.audit, true),
 		Auth:     f.auth,
 		Audit:    f.audit,
 		Info:     InfoDTO{Title: "Test Console", Version: "1.2.3"},
 		Host:     func() HostDTO { return HostDTO{HostAppID: "HostApp", MQTTConnected: true} },
 		History:  f.history,
-	})
+	}
+	for _, tw := range tweak {
+		tw(&opts)
+	}
+	h := NewHandler(app, opts)
 	f.router = gin.New()
 	h.SetupRoutes(f.router)
 	return f
@@ -363,4 +367,59 @@ func TestAuthDisabledActsAsAdmin(t *testing.T) {
 	w = httptest.NewRecorder()
 	r.ServeHTTP(w, httptest.NewRequest("GET", "/api/info", nil))
 	assert.Contains(t, w.Body.String(), `"auth_enabled":false`)
+}
+
+func TestConfigServerProxy(t *testing.T) {
+	var gotPath, gotAuth, gotCookie, gotBody string
+	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath, gotAuth, gotCookie = r.URL.RequestURI(), r.Header.Get("Authorization"), r.Header.Get("Cookie")
+		b, _ := io.ReadAll(r.Body)
+		gotBody = string(b)
+		if r.URL.Path == "/health" {
+			_, _ = io.WriteString(w, `{"ok":true}`)
+			return
+		}
+		if strings.Contains(r.URL.Path, "bad") {
+			w.WriteHeader(http.StatusBadRequest)
+		}
+		_, _ = io.WriteString(w, `{"data":"up"}`)
+	}))
+	defer up.Close()
+
+	f := newAPI(t, func(o *Options) { o.ConfigServerURL = up.URL })
+	admin, viewer := f.login("admin"), f.login("viewer")
+
+	assert.Equal(t, 403, f.do("GET", "/api/config-server/settings", "", viewer).Code, "admin only")
+
+	w := f.do("GET", "/api/config-server/settings?x=1", "", admin)
+	assert.Equal(t, 200, w.Code)
+	assert.JSONEq(t, `{"data":"up"}`, w.Body.String())
+	assert.Equal(t, "/api/config/settings?x=1", gotPath)
+	assert.Empty(t, gotAuth)
+	assert.Empty(t, gotCookie, "console credentials are not forwarded")
+
+	noCSRF := &session{cookie: admin.cookie}
+	assert.Equal(t, 403, f.do("PUT", "/api/config-server/settings/mqtt.qos", `{"value":1}`, noCSRF).Code)
+	assert.Equal(t, 200, f.do("PUT", "/api/config-server/settings/mqtt.qos", `{"value":1}`, admin).Code)
+	assert.Equal(t, `{"value":1}`, gotBody)
+	f.do("POST", "/api/config-server/bad", `{}`, admin)
+
+	entries, _ := f.audit.List(audit.Query{ActionPrefix: audit.ActionConfigChange})
+	require.Len(t, entries, 2)
+	assert.False(t, entries[0].Success)
+	assert.Equal(t, "POST bad", entries[0].Target)
+	assert.True(t, entries[1].Success)
+	assert.Equal(t, "PUT settings/mqtt.qos", entries[1].Target)
+	assert.Equal(t, "admin", entries[1].Username)
+
+	assert.JSONEq(t, `{"configured":true,"reachable":true}`, f.do("GET", "/api/config-server/status", "", admin).Body.String())
+	info := decode[InfoDTO](t, f.do("GET", "/api/info", "", nil))
+	assert.True(t, info.ConfigServer)
+}
+
+func TestConfigServerNotConfigured(t *testing.T) {
+	f := newAPI(t)
+	admin := f.login("admin")
+	assert.JSONEq(t, `{"configured":false,"reachable":false}`, f.do("GET", "/api/config-server/status", "", admin).Body.String())
+	assert.Equal(t, 404, f.do("GET", "/api/config-server/settings", "", admin).Code)
 }
