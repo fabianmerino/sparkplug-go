@@ -292,6 +292,9 @@ func commandStatus(err error) int {
 	if errors.Is(err, application.ErrInvalidCommand) {
 		return http.StatusUnprocessableEntity
 	}
+	if errors.Is(err, application.ErrForbiddenCommand) {
+		return http.StatusForbidden
+	}
 	return http.StatusBadGateway
 }
 

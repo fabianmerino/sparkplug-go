@@ -11,6 +11,7 @@ import (
 
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/mqtt"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
 	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/dnp3"
 	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/drivers"
@@ -73,6 +74,21 @@ func main() {
 	sess := session.New(client, session.Options{})
 
 	manager := lifecycle.New(sess, entries)
+	remoteMode, err := lifecycle.ParseRemoteMode(cfg.EdgeNode.RemoteConfig)
+	if err != nil {
+		log.Fatalf("Invalid configuration: %v", err)
+	}
+	manager.SetRemoteMode(remoteMode)
+	if remoteMode != lifecycle.RemoteOff {
+		log.Printf("Remote driver configuration: %s", remoteMode)
+	}
+	// NCMD Drivers/<name>/Config replaces a driver file (remote_config: write).
+	client.RegisterMetricHandler(func(_, _, name string, _ domain.MetricDataType, value any) error {
+		if handled, err := manager.HandleNodeCommand(name, value); handled {
+			return err
+		}
+		return nil
+	})
 	if err := manager.Apply(); err != nil {
 		log.Fatalf("Invalid device inventory: %v", err)
 	}

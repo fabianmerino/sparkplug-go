@@ -1,6 +1,7 @@
 package history_test
 
 import (
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -25,6 +26,8 @@ func TestNewPoint(t *testing.T) {
 	assert.Equal(t, "RUN", p.S)
 	p = history.NewPoint(time.Unix(1, 0), nil)
 	assert.Nil(t, p.V)
+	p = history.NewPoint(time.Unix(1, 0), strings.Repeat("x", 5000))
+	assert.Equal(t, "5000 bytes", p.S)
 }
 
 func TestDownsample(t *testing.T) {

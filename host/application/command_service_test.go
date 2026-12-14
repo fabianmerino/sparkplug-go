@@ -12,13 +12,13 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func commandFixture(t *testing.T, requireWritable bool) (*CommandService, *fakeSparkplug, *audit.MemoryStore) {
+func commandFixture(t *testing.T, requireWritable bool, extra ...*domain.Metric) (*CommandService, *fakeSparkplug, *audit.MemoryStore) {
 	t.Helper()
 	metrics := repository.NewMemoryMetricRepository()
 	sp := &domain.Metric{ID: "1", GroupID: "G", NodeID: "E1", DeviceID: "D1", Name: "setpoint", DataType: domain.MetricDataTypeInt16, Writable: true}
 	ro := &domain.Metric{ID: "2", GroupID: "G", NodeID: "E1", DeviceID: "D1", Name: "temp", DataType: domain.MetricDataTypeFloat}
 	other := &domain.Metric{ID: "3", GroupID: "OTHER", NodeID: "E1", DeviceID: "D1", Name: "temp", DataType: domain.MetricDataTypeFloat, Writable: true}
-	for _, m := range []*domain.Metric{sp, ro, other} {
+	for _, m := range append([]*domain.Metric{sp, ro, other}, extra...) {
 		require.NoError(t, metrics.Save(m))
 	}
 	fake := &fakeSparkplug{}
@@ -80,4 +80,39 @@ func TestNodeControlIsAlwaysAllowed(t *testing.T) {
 	assert.Equal(t, []string{"G/E1"}, fake.rebirths)
 	entries, _ := store.List(audit.Query{ActionPrefix: "rebirth."})
 	assert.Len(t, entries, 1)
+}
+
+func TestDriverConfigWriteNeedsAdminAndIsAudited(t *testing.T) {
+	cfg := &domain.Metric{ID: "9", GroupID: "G", NodeID: "E1", Name: "Drivers/mb/Config", DataType: domain.MetricDataTypeString, Writable: true}
+	svc, fake, store := commandFixture(t, true, cfg)
+	write := []ports.MetricPayload{{Name: "Drivers/mb/Config", Value: "devices: []\n"}}
+
+	err := svc.WriteNodeMetrics(op, "G", "E1", write)
+	assert.ErrorIs(t, err, ErrForbiddenCommand)
+	assert.Empty(t, fake.commands)
+
+	admin := Actor{Username: "root", Role: "admin", Source: "rest"}
+	err = svc.WriteNodeMetrics(admin, "G", "E1", append(write, ports.MetricPayload{Name: "Node Control/Rebirth", Value: true}))
+	assert.ErrorIs(t, err, ErrInvalidCommand, "a configuration is written alone")
+
+	require.NoError(t, svc.WriteNodeMetrics(admin, "G", "E1", write))
+	require.Len(t, fake.commands, 1)
+	assert.Equal(t, "String", fake.commands[0][0].DataType)
+
+	entries, _ := store.List(audit.Query{ActionPrefix: audit.ActionConfigChange})
+	require.Len(t, entries, 3)
+	assert.True(t, entries[0].Success)
+	assert.Equal(t, "G/E1/mb", entries[0].Target)
+	assert.JSONEq(t, `{"driver":"mb","bytes":12,"content":"devices: []\n"}`, string(entries[0].Details))
+	assert.False(t, entries[2].Success)
+}
+
+func TestDriverOfConfigMetric(t *testing.T) {
+	d, ok := DriverOfConfigMetric("Drivers/modbus-1.2.3.4:502/Config")
+	assert.True(t, ok)
+	assert.Equal(t, "modbus-1.2.3.4:502", d)
+	for _, n := range []string{"Drivers//Config", "Drivers/x/Status", "Other/x/Config"} {
+		_, ok := DriverOfConfigMetric(n)
+		assert.False(t, ok, n)
+	}
 }

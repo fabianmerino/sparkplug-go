@@ -27,6 +27,7 @@ type fakeDriver struct {
 	connected bool
 	reloads   int
 	initErr   error
+	check     func(path string) error // validates the file on reload
 	inits     int
 	starts    int
 	stops     int
@@ -79,10 +80,15 @@ func (f *fakeDriver) GetDevices() []ports.DeviceInfo {
 	}
 	return out
 }
-func (f *fakeDriver) ReloadConfig(string) error {
+func (f *fakeDriver) ReloadConfig(path string) error {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.reloads++
+	if f.check != nil {
+		if err := f.check(path); err != nil {
+			return err
+		}
+	}
 	if f.reloadErr != nil {
 		if f.degraded == nil && isRollbackFailed(f.reloadErr) {
 			f.degraded = f.reloadErr

@@ -24,6 +24,30 @@ type Actor struct {
 // metric, empty command...). Transport failures are returned unwrapped.
 var ErrInvalidCommand = errors.New("invalid command")
 
+// ErrForbiddenCommand means the actor's role does not allow the command
+// (driver configuration writes need an admin).
+var ErrForbiddenCommand = errors.New("forbidden command")
+
+// Driver configuration metrics published by Edge Nodes with
+// edge_node.remote_config (Drivers/<name>/Config).
+const (
+	driverConfigPrefix = "Drivers/"
+	driverConfigSuffix = "/Config"
+	// auditConfigContentMax bounds the file content kept in the audit log.
+	auditConfigContentMax = 64 << 10
+)
+
+// DriverOfConfigMetric returns the driver name of a driver configuration
+// metric ("Drivers/<name>/Config").
+func DriverOfConfigMetric(name string) (string, bool) {
+	rest, ok := strings.CutPrefix(name, driverConfigPrefix)
+	if !ok {
+		return "", false
+	}
+	driver, ok := strings.CutSuffix(rest, driverConfigSuffix)
+	return driver, ok && driver != ""
+}
+
 // NodeControlPrefix names the Sparkplug node control metrics, which are
 // always writable (Node Control/Rebirth, Node Control/Next Server...).
 const NodeControlPrefix = "Node Control/"
@@ -143,8 +167,42 @@ func details(metrics []ports.MetricPayload) []writeDetail {
 	return out
 }
 
-// WriteNodeMetrics sends an NCMD.
+type configDetail struct {
+	Driver  string `json:"driver"`
+	Bytes   int    `json:"bytes"`
+	Content string `json:"content,omitempty"` // omitted when too large
+}
+
+// WriteNodeMetrics sends an NCMD. Writing a driver configuration file
+// (Drivers/<name>/Config) needs an admin and is audited as config.change,
+// alone in its command.
 func (s *CommandService) WriteNodeMetrics(actor Actor, groupID, nodeID string, metrics []ports.MetricPayload) error {
+	for _, m := range metrics {
+		driver, isConfig := DriverOfConfigMetric(m.Name)
+		if !isConfig {
+			continue
+		}
+		var err error
+		switch {
+		case len(metrics) != 1:
+			err = invalid("a driver configuration must be written alone")
+		case actor.Role != "admin":
+			err = fmt.Errorf("%w: driver configuration needs the admin role", ErrForbiddenCommand)
+		default:
+			var prepared []ports.MetricPayload
+			if prepared, err = s.prepare(groupID, nodeID, "", metrics); err == nil {
+				err = s.app.SendNodeCommand(groupID, nodeID, prepared)
+			}
+		}
+		content, _ := m.Value.(string)
+		d := configDetail{Driver: driver, Bytes: len(content)}
+		if len(content) <= auditConfigContentMax {
+			d.Content = content
+		}
+		s.record(actor, audit.ActionConfigChange, groupID+"/"+nodeID+"/"+driver, d, err)
+		return err
+	}
+
 	prepared, err := s.prepare(groupID, nodeID, "", metrics)
 	if err == nil {
 		err = s.app.SendNodeCommand(groupID, nodeID, prepared)

@@ -48,6 +48,9 @@ func numeric(v any) (float64, bool) {
 	return f, true
 }
 
+// maxStringPoint bounds the strings kept as samples.
+const maxStringPoint = 1024
+
 // NewPoint builds the point of a metric sample.
 func NewPoint(t time.Time, v any) Point {
 	p := Point{T: t}
@@ -58,7 +61,12 @@ func NewPoint(t time.Time, v any) Point {
 	switch s := v.(type) {
 	case nil:
 	case string:
-		p.S = s
+		if len(s) > maxStringPoint {
+			// Long texts (a driver configuration file...) are not history.
+			p.S = fmt.Sprintf("%d bytes", len(s))
+		} else {
+			p.S = s
+		}
 	case []byte:
 		p.S = fmt.Sprintf("%d bytes", len(s))
 	default:

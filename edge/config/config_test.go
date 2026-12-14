@@ -45,3 +45,17 @@ func TestLoadEdgeNodeConfig_Enabled(t *testing.T) {
 	require.Len(t, cfg.EdgeNode.Drivers, 1)
 	assert.Equal(t, "modbus", cfg.EdgeNode.Drivers[0].Type)
 }
+
+func TestLoadEdgeNodeConfig_RemoteConfig(t *testing.T) {
+	cfg, err := loadFrom(t, base+"edge_node:\n  enabled: true\n  remote_config: write\n")
+	require.NoError(t, err)
+	assert.Equal(t, "write", cfg.EdgeNode.RemoteConfig)
+
+	_, err = loadFrom(t, base+"edge_node:\n  enabled: true\n  remote_config: maybe\n")
+	assert.Error(t, err)
+
+	t.Setenv("SPARKPLUG_EDGE_NODE_REMOTE_CONFIG", "read")
+	cfg, err = loadFrom(t, base+"edge_node:\n  enabled: true\n")
+	require.NoError(t, err)
+	assert.Equal(t, "read", cfg.EdgeNode.RemoteConfig)
+}

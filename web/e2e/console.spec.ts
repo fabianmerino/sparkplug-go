@@ -110,3 +110,16 @@ test("logout ends the session", async ({ page }) => {
   await page.goto("/");
   await expect(page).toHaveURL(/\/login/);
 });
+
+test("operator requests a rebirth and the node republishes its birth", async ({ page }) => {
+  await login(page);
+  await page.goto(`/nodes/${device.group}/${device.node}`);
+  const birth = page.getByText(/Último birth:/);
+  const before = await birth.textContent();
+  await page.waitForTimeout(1100); // births carry second-resolution times in the UI
+  await page.getByRole("button", { name: "Solicitar rebirth" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Confirmar" }).click();
+  await expect(page.getByText("Rebirth solicitado")).toBeVisible();
+  await expect(birth).not.toHaveText(before ?? "", { timeout: 15_000 });
+  await expect(page.getByText("En línea").first()).toBeVisible();
+});
