@@ -4,7 +4,10 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"path/filepath"
+	"strings"
 	"time"
 
 	coreconfig "github.com/fabianmerino/sparkplug-go/core/config"
@@ -49,9 +52,16 @@ type ConsoleConfig struct {
 
 // HistoryConfig controls the metric history.
 type HistoryConfig struct {
-	Enabled   bool          `mapstructure:"enabled"`
-	Path      string        `mapstructure:"path"`
+	Enabled bool `mapstructure:"enabled"`
+	// Backend is "bbolt" (default, embedded file) or "timescale"
+	// (TimescaleDB, or plain PostgreSQL when the extension is missing).
+	Backend   string        `mapstructure:"backend"`
+	Path      string        `mapstructure:"path"` // bbolt file
+	URL       string        `mapstructure:"url"`  // timescale: postgres://user:pass@host/db
 	Retention time.Duration `mapstructure:"retention"`
+	// CompressAfter compresses older chunks (timescale; default 48h, 0 keeps
+	// the default, negative disables).
+	CompressAfter time.Duration `mapstructure:"compress_after"`
 }
 
 // CommandsConfig controls command validation.
@@ -77,6 +87,7 @@ func Load(base *coreconfig.ConfigBase) (*Config, error) {
 	viper.SetDefault("console.path", filepath.Join(dataDir, "console.db"))
 	viper.SetDefault("console.audit_max_entries", 100000)
 	viper.SetDefault("history.enabled", true)
+	viper.SetDefault("history.backend", "bbolt")
 	viper.SetDefault("history.path", filepath.Join(dataDir, "history.db"))
 	viper.SetDefault("history.retention", "168h")
 	viper.SetDefault("commands.require_writable", true)
@@ -91,7 +102,10 @@ func Load(base *coreconfig.ConfigBase) (*Config, error) {
 		"auth.admin_password":       "SPARKPLUG_AUTH_ADMIN_PASSWORD",
 		"console.path":              "SPARKPLUG_CONSOLE_PATH",
 		"history.enabled":           "SPARKPLUG_HISTORY_ENABLED",
+		"history.backend":           "SPARKPLUG_HISTORY_BACKEND",
 		"history.path":              "SPARKPLUG_HISTORY_PATH",
+		"history.url":               "SPARKPLUG_HISTORY_URL",
+		"history.compress_after":    "SPARKPLUG_HISTORY_COMPRESS_AFTER",
 		"history.retention":         "SPARKPLUG_HISTORY_RETENTION",
 		"commands.require_writable": "SPARKPLUG_COMMANDS_REQUIRE_WRITABLE",
 	} {
@@ -101,6 +115,16 @@ func Load(base *coreconfig.ConfigBase) (*Config, error) {
 	var cfg Config
 	if err := viper.Unmarshal(&cfg); err != nil {
 		return nil, err
+	}
+	cfg.History.Backend = strings.ToLower(strings.TrimSpace(cfg.History.Backend))
+	switch cfg.History.Backend {
+	case "bbolt":
+	case "timescale":
+		if cfg.History.URL == "" && cfg.History.Enabled {
+			return nil, errors.New("history.backend=timescale needs history.url (SPARKPLUG_HISTORY_URL)")
+		}
+	default:
+		return nil, fmt.Errorf("invalid history.backend %q (bbolt or timescale)", cfg.History.Backend)
 	}
 	return &cfg, nil
 }

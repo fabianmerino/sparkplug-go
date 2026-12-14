@@ -48,8 +48,14 @@ console:
 
 history:
   enabled: true
-  path: data/history.db
+  backend: bbolt # bbolt (embedded file, default) or timescale
+  path: data/history.db # bbolt
   retention: 168h # samples older than this are deleted
+  # TimescaleDB (or plain PostgreSQL when the extension is missing). Creates
+  # the hypertable metric_history, compresses chunks and drops expired ones:
+  # backend: timescale
+  # url: postgres://user:password@localhost:5432/sparkplug # or SPARKPLUG_HISTORY_URL
+  # compress_after: 48h
 
 commands:
   require_writable: true # writes only to metrics a birth declared writable

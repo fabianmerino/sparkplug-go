@@ -72,6 +72,29 @@ jobs:
       - name: test drivers and application
         run: go test ./adapters/... ./application/...
 
+  history-timescale:
+    name: History on TimescaleDB
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: timescale/timescaledb:latest-pg17
+        env:
+          POSTGRES_PASSWORD: sparkplug
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      SPARKPLUG_TEST_POSTGRES_URL: postgres://postgres:sparkplug@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: host/go.mod
+          cache-dependency-path: host/go.sum
+      - run: go test -race -v ./adapters/secondary/timescalestore/
+        working-directory: host
+
   web:
     name: Web console
     runs-on: ubuntu-latest

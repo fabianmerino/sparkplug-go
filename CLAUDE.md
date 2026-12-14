@@ -72,6 +72,10 @@ internal/
 
 Storage factory (`internal/adapters/secondary/storage/repository_factory.go`) selects BBolt (persistent, default `data/sparkplug.db`) or in-memory per `SPARKPLUG_STORAGE_TYPE`. The Edge Node always uses in-memory repositories. All repositories implement the interfaces in `ports/repositories.go`.
 
+### Metric history
+
+`host/history` records numeric/text samples behind `history.Store` (bbolt by default; `history.backend: timescale` uses `host/adapters/secondary/timescalestore` on TimescaleDB or plain PostgreSQL). Store tests share `history/historytest`; the Timescale tests need `SPARKPLUG_TEST_POSTGRES_URL` and skip without it (CI runs them against a TimescaleDB service).
+
 ### Store & forward
 
 When `edge_node.store_forward.enabled` is set, `StoreForwardService` ([store_forward_service.go](core/application/store_forward_service.go)) decorates the Edge Node service: DDATA that can't reach the broker is queued in a BBolt-backed FIFO ([bbolt_metric_buffer.go](internal/adapters/secondary/storage/bbolt_metric_buffer.go), port `ports.MetricBuffer`) and replayed in order after reconnection, preserving metric timestamps. New data queues behind any pending backlog so ordering is never violated.

@@ -20,6 +20,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/host/adapters/primary/websocket"
 	"github.com/fabianmerino/sparkplug-go/host/adapters/secondary/consolestore"
 	"github.com/fabianmerino/sparkplug-go/host/adapters/secondary/historystore"
+	"github.com/fabianmerino/sparkplug-go/host/adapters/secondary/timescalestore"
 	"github.com/fabianmerino/sparkplug-go/host/application"
 	"github.com/fabianmerino/sparkplug-go/host/audit"
 	"github.com/fabianmerino/sparkplug-go/host/auth"
@@ -41,11 +42,28 @@ func consoleStores(cfg *config.ConfigBase, hc *hostconfig.Config) (auth.Store, a
 	return s, s, func() { _ = s.Close() }, nil
 }
 
-func historyStore(cfg *config.ConfigBase, hc *hostconfig.Config) (history.Store, error) {
-	if cfg.Storage.Type == "memory" {
-		return history.NewMemoryStore(), nil
+// historyStore opens the configured history backend and describes it for
+// the log.
+func historyStore(cfg *config.ConfigBase, hc *hostconfig.Config) (history.Store, string, error) {
+	h := hc.History
+	if h.Backend == "timescale" {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		s, err := timescalestore.Open(ctx, h.URL, timescalestore.Options{CompressAfter: h.CompressAfter})
+		if err != nil {
+			return nil, "", err
+		}
+		kind := "PostgreSQL"
+		if s.Hypertable() {
+			kind = "TimescaleDB hypertable"
+		}
+		return s, kind, nil
 	}
-	return historystore.Open(hc.History.Path)
+	if cfg.Storage.Type == "memory" {
+		return history.NewMemoryStore(), "memory", nil
+	}
+	s, err := historystore.Open(h.Path)
+	return s, "bbolt " + h.Path, err
 }
 
 func serve() error {
@@ -88,7 +106,7 @@ func serve() error {
 	var publisher ports.MetricsPublisher = websocket.NewMetricsPublisher(wsHandler)
 	var recorder *history.Recorder
 	if hc.History.Enabled {
-		hs, err := historyStore(cfg, hc)
+		hs, desc, err := historyStore(cfg, hc)
 		if err != nil {
 			return err
 		}
@@ -97,7 +115,7 @@ func serve() error {
 		recorder.Start()
 		defer recorder.Stop()
 		publisher = history.NewPublisher(publisher, recorder)
-		log.Printf("History enabled: %s, retention %s", hc.History.Path, hc.History.Retention)
+		log.Printf("History enabled: %s, retention %s", desc, hc.History.Retention)
 	}
 
 	sparkplugClient, err := mqtt.NewSparkplugClient(

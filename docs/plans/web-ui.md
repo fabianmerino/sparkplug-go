@@ -142,6 +142,6 @@ Dimensiones orientativas: fase 0 en torno a una semana, fase 1 entre una y dos, 
 
 1. **Autenticación:** usuarios locales (argon2id + sesión en cookie). OIDC queda como extensión.
 2. **Escrituras en el MVP:** sí, con roles, confirmación, auditoría y solo métricas `writable`.
-3. **Historial:** BBolt en el host detrás de `ports.MetricHistory`, con retención configurable; se puede cambiar a una base de series de tiempo sin tocar la UI.
+3. **Historial:** detrás de la interfaz `history.Store`, con retención configurable. BBolt es el valor por defecto (sin dependencias) y TimescaleDB está implementado (`history.backend: timescale`, `history.url`): hypertable, compresión de chunks antiguos y retención por chunks; sin la extensión usa PostgreSQL plano. Cambiar de uno a otro no toca la UI ni la API. Los datos no se migran: el historial nuevo empieza vacío en el backend nuevo.
 4. **Nombre:** "Sparkplug Console", neutro y reemplazable desde la configuración (`web.title`).
 5. **Idioma:** español por defecto e inglés, con `i18next`.
