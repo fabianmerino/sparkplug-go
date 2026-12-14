@@ -1,6 +1,6 @@
 # Plan: interfaz web del Primary Host
 
-Estado: **propuesta para revisión**. Al aprobarse se registra como ADR-0002 y se abren los issues de cada fase.
+Estado: **aprobado** (ver [ADR-0002](../adr/0002-web-ui.md)). Cada fase tiene su issue.
 
 ## 1. Objetivo
 
@@ -11,7 +11,7 @@ Dar al Primary Host una consola web para operadores e integradores:
 - ver tendencias de las métricas;
 - más adelante, administrar la configuración (hoy en el config server).
 
-La idea viene de la rama `copilot/start-implementation-frontend-interface` del repositorio `gateway` (React + Tailwind). Esa UI está atada a la API del gateway, así que se rehace sobre el host de Go y solo se reutilizan sus [guías de marca](https://github.com/fabianmerino/gateway/blob/main/BRAND_GUIDELINES.md): modo oscuro por defecto, paleta Slate/Sky, colores de estado e Inter con números tabulares.
+Guías visuales: modo oscuro por defecto (salas de control) y modo claro de alto contraste; paleta Slate para superficies y Sky (`#0ea5e9`) como color de acción; colores de estado verde/ámbar/rojo/azul para online, advertencia, offline e información; tipografía Inter con números tabulares.
 
 ## 2. Lo que ya existe en el host
 
@@ -32,16 +32,16 @@ La idea viene de la rama `copilot/start-implementation-frontend-interface` del r
 | Capa | Elección | Por qué |
 |---|---|---|
 | Entrega | `embed.FS` en `sparkplug-host`, servida en `/` | Un binario y una imagen Docker; mismo origen que `/api` y `/ws` (sin CORS); funciona en plantas sin internet |
-| Framework | React 19 + TypeScript + Vite | Ya conoces TS/React (gateway); es el ecosistema más grande para componentes de datos |
+| Framework | React 19 + TypeScript + Vite | Es el ecosistema más grande para componentes de datos |
 | Datos REST | TanStack Query | Caché, reintentos y estados de carga; el WebSocket actualiza esa misma caché |
 | Tiempo real | WebSocket nativo con reconexión y backoff | El host ya lo expone; no hace falta Socket.IO |
 | Rutas | TanStack Router | Rutas tipadas (`/nodes/:group/:node/devices/:device`) |
-| UI | Tailwind CSS v4 + shadcn/ui (Radix) | Componentes accesibles y copiados al repo, sin dependencia de un tema cerrado; encaja con las guías de marca |
+| UI | Tailwind CSS v4 + shadcn/ui sobre Base UI (`@base-ui/react`) | Componentes accesibles y copiados al repo, sin dependencia de un tema cerrado; Base UI es la base de primitivas mantenida activamente que shadcn/ui soporta como alternativa a Radix |
 | Tablas | TanStack Table + virtualización | Miles de métricas sin degradar el render |
 | Gráficas | uPlot | Muy liviano y rápido para series de tiempo de alta frecuencia (mejor que Recharts o Chart.js para tendencias en vivo) |
 | Contrato API | OpenAPI 3.1 escrito junto al handler Gin, con tipos TS generados con `openapi-typescript` + `openapi-fetch` | Un solo contrato; si cambia un DTO de Go, el build de la UI falla |
-| Calidad | Biome (lint/format), Vitest + Testing Library, Playwright (e2e) | Biome ya lo usabas en el gateway; Playwright ya está en el entorno de CI |
-| Paquetes | pnpm | Lo usas en el gateway |
+| Calidad | Biome (lint/format), Vitest + Testing Library, Playwright (e2e) | Una sola herramienta rápida para lint y formato; Playwright cubre el e2e contra los simuladores |
+| Paquetes | pnpm | Rápido y con lockfile estricto |
 | i18n | Español por defecto, con textos centralizados (`i18next`) | Permite inglés después sin reescribir |
 
 ### Alternativas descartadas
@@ -138,10 +138,10 @@ Dimensiones orientativas: fase 0 en torno a una semana, fase 1 entre una y dos, 
   - La UI se suscribe solo a lo que muestra: hay que agregar un mensaje `SUBSCRIBE {node, device}` al WS en la fase 1.
 - **Toolchain Node en el repo.** Queda aislado en `web/` y en una etapa de Docker; los módulos Go no lo necesitan.
 
-## 10. Decisiones que necesito de ti
+## 10. Decisiones tomadas
 
-1. **Autenticación:** ¿usuarios locales para empezar (recomendado) o necesitas OIDC/AD desde el inicio?
-2. **Escrituras en el MVP:** ¿se incluyen ya (recomendado, con roles y auditoría) o el MVP es solo lectura?
-3. **Historial:** ¿basta el buffer en el navegador en la fase 1 y BBolt en la fase 2, o ya tienes una base de series de tiempo (TimescaleDB, InfluxDB) que convenga usar?
-4. **Marca:** ¿se usa "Industrial Gateway" de las guías del gateway, otro nombre o la marca de la empresa?
-5. **Idioma:** ¿solo español o español e inglés?
+1. **Autenticación:** usuarios locales (argon2id + sesión en cookie). OIDC queda como extensión.
+2. **Escrituras en el MVP:** sí, con roles, confirmación, auditoría y solo métricas `writable`.
+3. **Historial:** BBolt en el host detrás de `ports.MetricHistory`, con retención configurable; se puede cambiar a una base de series de tiempo sin tocar la UI.
+4. **Nombre:** "Sparkplug Console", neutro y reemplazable desde la configuración (`web.title`).
+5. **Idioma:** español por defecto e inglés, con `i18next`.
