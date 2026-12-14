@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"time"
 
 	"github.com/fabianmerino/sparkplug-go/core/domain"
@@ -17,29 +18,6 @@ const (
 	// Config change log bucket name
 	configChangeLogBucket = "config_change_log"
 )
-
-// ConfigRepository defines the interface for configuration management
-type ConfigRepository interface {
-	// Configuration settings
-	SaveConfigSetting(setting *domain.ConfigSetting) error
-	GetConfigSetting(key string) (*domain.ConfigSetting, error)
-	GetAllConfigSettings() ([]domain.ConfigSetting, error)
-	GetConfigSettingsByCategory(category domain.ConfigCategory) ([]domain.ConfigSetting, error)
-	DeleteConfigSetting(key string) error
-
-	// Configuration change log
-	LogConfigChange(change *domain.ConfigChangeLog) error
-	GetConfigChangeLog(settingKey string, limit int) ([]domain.ConfigChangeLog, error)
-	GetAllConfigChangeLogs(limit int) ([]domain.ConfigChangeLog, error)
-
-	// Configuration management
-	InitializeDefaultSettings() error
-	GetConfigVersion() (int64, error)
-	UpdateConfigVersion() error
-
-	// Close the repository
-	Close() error
-}
 
 // BoltConfigRepository implements ConfigRepository using BBolt
 type BoltConfigRepository struct {
@@ -74,24 +52,11 @@ func NewBoltConfigRepository(dbPath string) (*BoltConfigRepository, error) {
 	return &BoltConfigRepository{db: db}, nil
 }
 
-// SaveConfigSetting saves or updates a configuration setting
+// SaveConfigSetting saves or updates a configuration setting (without an
+// audit record; see SaveConfigSettingWithChange).
 func (r *BoltConfigRepository) SaveConfigSetting(setting *domain.ConfigSetting) error {
-	if setting.Key == "" {
-		return errors.New("configuration key cannot be empty")
-	}
-
 	setting.UpdatedAt = time.Now()
-
-	return r.db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket([]byte(configBucket))
-
-		settingData, err := json.Marshal(setting)
-		if err != nil {
-			return fmt.Errorf("failed to marshal setting: %w", err)
-		}
-
-		return b.Put([]byte(setting.Key), settingData)
-	})
+	return r.db.Update(func(tx *bbolt.Tx) error { return putSetting(tx, setting) })
 }
 
 // GetConfigSetting retrieves a configuration setting by key
@@ -104,7 +69,7 @@ func (r *BoltConfigRepository) GetConfigSetting(key string) (*domain.ConfigSetti
 	err := r.db.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket([]byte(configBucket))
 		data := b.Get([]byte(key))
-		if data == nil {
+		if data == nil || key == versionKey {
 			return errors.New("configuration setting not found")
 		}
 		return json.Unmarshal(data, &setting)
@@ -123,6 +88,9 @@ func (r *BoltConfigRepository) GetAllConfigSettings() ([]domain.ConfigSetting, e
 	err := r.db.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket([]byte(configBucket))
 		return b.ForEach(func(k, v []byte) error {
+			if string(k) == versionKey {
+				return nil
+			}
 			var setting domain.ConfigSetting
 			if err := json.Unmarshal(v, &setting); err != nil {
 				return fmt.Errorf("failed to unmarshal setting: %w", err)
@@ -145,6 +113,9 @@ func (r *BoltConfigRepository) GetConfigSettingsByCategory(category domain.Confi
 	err := r.db.View(func(tx *bbolt.Tx) error {
 		b := tx.Bucket([]byte(configBucket))
 		return b.ForEach(func(k, v []byte) error {
+			if string(k) == versionKey {
+				return nil
+			}
 			var setting domain.ConfigSetting
 			if err := json.Unmarshal(v, &setting); err != nil {
 				return fmt.Errorf("failed to unmarshal setting: %w", err)
@@ -175,89 +146,131 @@ func (r *BoltConfigRepository) DeleteConfigSetting(key string) error {
 	})
 }
 
-// LogConfigChange logs a configuration change
-func (r *BoltConfigRepository) LogConfigChange(change *domain.ConfigChangeLog) error {
+// versionKey stores the configuration version inside the settings bucket.
+const versionKey = "__version__"
+
+// putSetting writes a setting within tx.
+func putSetting(tx *bbolt.Tx, setting *domain.ConfigSetting) error {
+	if setting.Key == "" {
+		return errors.New("configuration key cannot be empty")
+	}
+	if setting.Key == versionKey {
+		return fmt.Errorf("configuration key %q is reserved", versionKey)
+	}
+	data, err := json.Marshal(setting)
+	if err != nil {
+		return fmt.Errorf("failed to marshal setting: %w", err)
+	}
+	return tx.Bucket([]byte(configBucket)).Put([]byte(setting.Key), data)
+}
+
+// putChange writes an audit record within tx. IDs are unique even for
+// successive changes of the same key in the same second: they combine the
+// key, the time in nanoseconds and the bucket sequence. Records written by
+// earlier versions ("<key>_<unix seconds>") stay readable.
+func putChange(tx *bbolt.Tx, change *domain.ConfigChangeLog) error {
 	if change.SettingKey == "" {
 		return errors.New("setting key cannot be empty")
 	}
-
-	change.ChangedAt = time.Now()
+	b := tx.Bucket([]byte(configChangeLogBucket))
+	if change.ChangedAt.IsZero() {
+		change.ChangedAt = time.Now()
+	}
 	if change.ID == "" {
-		change.ID = fmt.Sprintf("%s_%d", change.SettingKey, change.ChangedAt.Unix())
-	}
-
-	return r.db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket([]byte(configChangeLogBucket))
-
-		changeData, err := json.Marshal(change)
+		seq, err := b.NextSequence()
 		if err != nil {
-			return fmt.Errorf("failed to marshal change log: %w", err)
+			return err
 		}
+		change.ID = fmt.Sprintf("%s_%d_%d", change.SettingKey, change.ChangedAt.UnixNano(), seq)
+	} else if b.Get([]byte(change.ID)) != nil {
+		return fmt.Errorf("audit record %s already exists", change.ID)
+	}
+	data, err := json.Marshal(change)
+	if err != nil {
+		return fmt.Errorf("failed to marshal change log: %w", err)
+	}
+	return b.Put([]byte(change.ID), data)
+}
 
-		return b.Put([]byte(change.ID), changeData)
+// SaveConfigSettingWithChange stores a setting and its audit record in one
+// transaction.
+func (r *BoltConfigRepository) SaveConfigSettingWithChange(setting *domain.ConfigSetting, change *domain.ConfigChangeLog) error {
+	if change == nil {
+		return errors.New("change log is required")
+	}
+	return r.db.Update(func(tx *bbolt.Tx) error {
+		if err := putSetting(tx, setting); err != nil {
+			return err
+		}
+		return putChange(tx, change)
 	})
 }
 
-// GetConfigChangeLog retrieves change log for a specific setting
-func (r *BoltConfigRepository) GetConfigChangeLog(settingKey string, limit int) ([]domain.ConfigChangeLog, error) {
+// DeleteConfigSettingWithChange deletes a setting and records the audit
+// entry in one transaction.
+func (r *BoltConfigRepository) DeleteConfigSettingWithChange(key string, change *domain.ConfigChangeLog) error {
+	if key == "" || key == versionKey {
+		return fmt.Errorf("invalid configuration key %q", key)
+	}
+	if change == nil {
+		return errors.New("change log is required")
+	}
+	return r.db.Update(func(tx *bbolt.Tx) error {
+		b := tx.Bucket([]byte(configBucket))
+		if b.Get([]byte(key)) == nil {
+			return errors.New("configuration setting not found")
+		}
+		if err := b.Delete([]byte(key)); err != nil {
+			return err
+		}
+		return putChange(tx, change)
+	})
+}
+
+// LogConfigChange records an audit entry on its own.
+func (r *BoltConfigRepository) LogConfigChange(change *domain.ConfigChangeLog) error {
+	return r.db.Update(func(tx *bbolt.Tx) error { return putChange(tx, change) })
+}
+
+// readChanges returns the audit records accepted by keep, newest first,
+// at most limit (all when limit <= 0).
+func (r *BoltConfigRepository) readChanges(keep func(*domain.ConfigChangeLog) bool, limit int) ([]domain.ConfigChangeLog, error) {
 	var changes []domain.ConfigChangeLog
 	err := r.db.View(func(tx *bbolt.Tx) error {
-		b := tx.Bucket([]byte(configChangeLogBucket))
-
-		count := 0
-		return b.ForEach(func(k, v []byte) error {
-			if limit > 0 && count >= limit {
-				return nil
-			}
-
+		return tx.Bucket([]byte(configChangeLogBucket)).ForEach(func(k, v []byte) error {
 			var change domain.ConfigChangeLog
 			if err := json.Unmarshal(v, &change); err != nil {
-				return fmt.Errorf("failed to unmarshal change log: %w", err)
+				return fmt.Errorf("failed to unmarshal change log %s: %w", k, err)
 			}
-
-			if change.SettingKey == settingKey {
+			if keep(&change) {
 				changes = append(changes, change)
-				count++
 			}
 			return nil
 		})
 	})
-
 	if err != nil {
 		return nil, err
 	}
-
+	sort.SliceStable(changes, func(i, j int) bool {
+		if !changes[i].ChangedAt.Equal(changes[j].ChangedAt) {
+			return changes[i].ChangedAt.After(changes[j].ChangedAt)
+		}
+		return changes[i].ID > changes[j].ID
+	})
+	if limit > 0 && len(changes) > limit {
+		changes = changes[:limit]
+	}
 	return changes, nil
 }
 
-// GetAllConfigChangeLogs retrieves all change logs with optional limit
+// GetConfigChangeLog retrieves the change log of a setting, newest first.
+func (r *BoltConfigRepository) GetConfigChangeLog(settingKey string, limit int) ([]domain.ConfigChangeLog, error) {
+	return r.readChanges(func(c *domain.ConfigChangeLog) bool { return c.SettingKey == settingKey }, limit)
+}
+
+// GetAllConfigChangeLogs retrieves all change logs, newest first.
 func (r *BoltConfigRepository) GetAllConfigChangeLogs(limit int) ([]domain.ConfigChangeLog, error) {
-	var changes []domain.ConfigChangeLog
-	err := r.db.View(func(tx *bbolt.Tx) error {
-		b := tx.Bucket([]byte(configChangeLogBucket))
-
-		count := 0
-		return b.ForEach(func(k, v []byte) error {
-			if limit > 0 && count >= limit {
-				return nil
-			}
-
-			var change domain.ConfigChangeLog
-			if err := json.Unmarshal(v, &change); err != nil {
-				return fmt.Errorf("failed to unmarshal change log: %w", err)
-			}
-
-			changes = append(changes, change)
-			count++
-			return nil
-		})
-	})
-
-	if err != nil {
-		return nil, err
-	}
-
-	return changes, nil
+	return r.readChanges(func(*domain.ConfigChangeLog) bool { return true }, limit)
 }
 
 // InitializeDefaultSettings initializes the database with default configuration settings
@@ -293,37 +306,40 @@ func (r *BoltConfigRepository) InitializeDefaultSettings() error {
 	})
 }
 
-// GetConfigVersion returns the current configuration version
+// GetConfigVersion returns the current configuration version.
 func (r *BoltConfigRepository) GetConfigVersion() (int64, error) {
 	var version int64
 	err := r.db.View(func(tx *bbolt.Tx) error {
-		b := tx.Bucket([]byte(configBucket))
-		data := b.Get([]byte("__version__"))
-		if data == nil {
-			version = 0
-			return nil
-		}
-
-		return json.Unmarshal(data, &version)
+		var err error
+		version, err = readVersion(tx)
+		return err
 	})
-
 	return version, err
 }
 
-// UpdateConfigVersion updates the configuration version
+func readVersion(tx *bbolt.Tx) (int64, error) {
+	data := tx.Bucket([]byte(configBucket)).Get([]byte(versionKey))
+	if data == nil {
+		return 0, nil
+	}
+	var version int64
+	err := json.Unmarshal(data, &version)
+	return version, err
+}
+
+// UpdateConfigVersion increments the configuration version. The read and
+// the write happen in the same transaction.
 func (r *BoltConfigRepository) UpdateConfigVersion() error {
 	return r.db.Update(func(tx *bbolt.Tx) error {
-		b := tx.Bucket([]byte(configBucket))
-
-		currentVersion, _ := r.GetConfigVersion()
-		newVersion := currentVersion + 1
-
-		versionData, err := json.Marshal(newVersion)
+		current, err := readVersion(tx)
 		if err != nil {
-			return fmt.Errorf("failed to marshal version: %w", err)
+			return err
 		}
-
-		return b.Put([]byte("__version__"), versionData)
+		data, err := json.Marshal(current + 1)
+		if err != nil {
+			return err
+		}
+		return tx.Bucket([]byte(configBucket)).Put([]byte(versionKey), data)
 	})
 }
 

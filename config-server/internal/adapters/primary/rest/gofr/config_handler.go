@@ -2,6 +2,7 @@ package gofr
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/core/domain"
@@ -210,7 +211,9 @@ func (h *ConfigHandler) ReloadConfiguration(ctx *gofr.Context) (interface{}, err
 		Keys []string `json:"keys"`
 	}
 
-	if err := ctx.Bind(&request); err != nil {
+	// GoFr reports an empty key list ({"keys": []}) as "no fields were
+	// set"; it means "all keys", like an empty body.
+	if err := ctx.Bind(&request); err != nil && !strings.Contains(err.Error(), "no fields were set") {
 		return nil, fmt.Errorf("invalid request body: %w", err)
 	}
 

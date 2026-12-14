@@ -7,11 +7,12 @@ import (
 	"syscall"
 	"time"
 
+	restgofr "github.com/fabianmerino/sparkplug-go/config-server/internal/adapters/primary/rest/gofr"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/core/config"
-	restgofr "github.com/fabianmerino/sparkplug-go/config-server/internal/adapters/primary/rest/gofr"
 	"gofr.dev/pkg/gofr"
+	"gofr.dev/pkg/gofr/http/response"
 )
 
 func main() {
@@ -61,7 +62,6 @@ func main() {
 				"settings": "/api/config/settings",
 				"export":   "/api/config/export",
 				"import":   "/api/config/import",
-				"reload":   "/api/config/reload",
 			},
 			"documentation": "https://github.com/fabianmerino/sparkplug-go",
 		}, nil
@@ -150,8 +150,7 @@ func main() {
 	})
 
 	app.GET("/admin/dashboard", func(ctx *gofr.Context) (interface{}, error) {
-		// Return the admin dashboard HTML
-		return getAdminDashboardHTML(), nil
+		return response.File{Content: []byte(getAdminDashboardHTML()), ContentType: "text/html; charset=utf-8"}, nil
 	})
 
 	// Setup configuration initialization route
@@ -205,8 +204,11 @@ func getAdminDashboardHTML() string {
   <div class="card">
     <h2>Sparkplug Host Configuration</h2>
     <p>Minimal MVP dashboard for config API testing.</p>
+    <p><strong>Saved, not applied:</strong> changes made here are stored by the
+    configuration server. The Primary Host and the Edge Node load their
+    configuration (YAML and environment variables) when they start, so a
+    saved value is not in effect in a running service.</p>
     <button onclick="loadSettings()">Load Settings</button>
-    <button onclick="reloadAll()">Reload All</button>
     <button onclick="exportConfig()">Export</button>
   </div>
 
@@ -229,16 +231,6 @@ func getAdminDashboardHTML() string {
 
     async function loadSettings() {
       const r = await fetch('/api/config/settings');
-      const j = await r.json();
-      print(j);
-    }
-
-    async function reloadAll() {
-      const r = await fetch('/api/config/reload', {
-        method: 'POST',
-        headers: {'Content-Type':'application/json'},
-        body: JSON.stringify({keys: []})
-      });
       const j = await r.json();
       print(j);
     }

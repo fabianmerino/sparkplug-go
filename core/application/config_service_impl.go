@@ -21,21 +21,21 @@ type ConfigService interface {
 	CreateConfigSetting(setting *domain.ConfigSetting) error
 	UpdateConfigSetting(key string, value interface{}, updatedBy string) error
 	DeleteConfigSetting(key string) error
-	
+
 	// Validation and business logic
 	ValidateConfigSetting(setting *domain.ConfigSetting) (*domain.ConfigValidationResult, error)
 	ValidateConfigValue(setting *domain.ConfigSetting, value interface{}) (*domain.ConfigValidationResult, error)
-	
+
 	// Configuration management
 	InitializeDefaultSettings() error
 	ResetConfigSetting(key string, updatedBy string) error
 	GetConfigChangeLog(settingKey string, limit int) ([]domain.ConfigChangeLog, error)
-	
+
 	// Runtime configuration reload
 	ReloadConfiguration(keys []string) (*domain.ConfigReloadResult, error)
 	GetConfigVersion() (int64, error)
 	UpdateConfigVersion() error
-	
+
 	// Configuration export/import
 	ExportConfiguration() (map[string]interface{}, error)
 	ImportConfiguration(data map[string]interface{}, importedBy string) error
@@ -65,7 +65,7 @@ func (s *ConfigServiceImpl) GetConfigSetting(key string) (*domain.ConfigSetting,
 	if key == "" {
 		return nil, fmt.Errorf("configuration key cannot be empty")
 	}
-	
+
 	return s.configRepo.GetConfigSetting(key)
 }
 
@@ -84,23 +84,27 @@ func (s *ConfigServiceImpl) CreateConfigSetting(setting *domain.ConfigSetting) e
 	if setting == nil {
 		return fmt.Errorf("configuration setting cannot be nil")
 	}
-	
+
 	// Validate the setting
 	validationResult, err := s.ValidateConfigSetting(setting)
 	if err != nil {
 		return fmt.Errorf("validation error: %w", err)
 	}
-	
+
 	if !validationResult.IsValid {
 		return fmt.Errorf("validation failed: %v", validationResult.Errors)
 	}
-	
+
+	if _, err := s.configRepo.GetConfigSetting(setting.Key); err == nil {
+		return fmt.Errorf("configuration setting %s already exists", setting.Key)
+	}
+
 	// Set default values
 	now := time.Now()
 	setting.CreatedAt = now
 	setting.UpdatedAt = now
 	setting.Version = 1
-	
+
 	// Log the creation
 	change := &domain.ConfigChangeLog{
 		SettingKey: setting.Key,
@@ -109,12 +113,8 @@ func (s *ConfigServiceImpl) CreateConfigSetting(setting *domain.ConfigSetting) e
 		ChangeType: domain.ConfigChangeTypeCreate,
 		Reason:     "Initial creation",
 	}
-	
-	if err := s.configRepo.LogConfigChange(change); err != nil {
-		return fmt.Errorf("failed to log configuration change: %w", err)
-	}
-	
-	return s.configRepo.SaveConfigSetting(setting)
+
+	return s.configRepo.SaveConfigSettingWithChange(setting, change)
 }
 
 // UpdateConfigSetting updates an existing configuration setting
@@ -122,33 +122,37 @@ func (s *ConfigServiceImpl) UpdateConfigSetting(key string, value interface{}, u
 	if key == "" {
 		return fmt.Errorf("configuration key cannot be empty")
 	}
-	
+
 	// Get existing setting
 	existing, err := s.configRepo.GetConfigSetting(key)
 	if err != nil {
 		return fmt.Errorf("failed to get existing setting: %w", err)
 	}
-	
+
+	if existing.IsReadOnly {
+		return fmt.Errorf("configuration setting %s is read-only", key)
+	}
+
 	// Store old value for logging
 	oldValue := existing.Value
-	
+
 	// Validate new value
 	existing.Value = value
 	validationResult, err := s.ValidateConfigValue(existing, value)
 	if err != nil {
 		return fmt.Errorf("validation error: %w", err)
 	}
-	
+
 	if !validationResult.IsValid {
 		return fmt.Errorf("validation failed: %v", validationResult.Errors)
 	}
-	
+
 	// Update the setting
 	existing.Value = value
 	existing.UpdatedAt = time.Now()
 	existing.Version++
 	existing.UpdatedBy = updatedBy
-	
+
 	// Log the change
 	change := &domain.ConfigChangeLog{
 		SettingKey: key,
@@ -158,12 +162,8 @@ func (s *ConfigServiceImpl) UpdateConfigSetting(key string, value interface{}, u
 		ChangeType: domain.ConfigChangeTypeUpdate,
 		Reason:     "Configuration update",
 	}
-	
-	if err := s.configRepo.LogConfigChange(change); err != nil {
-		return fmt.Errorf("failed to log configuration change: %w", err)
-	}
-	
-	return s.configRepo.SaveConfigSetting(existing)
+
+	return s.configRepo.SaveConfigSettingWithChange(existing, change)
 }
 
 // DeleteConfigSetting deletes a configuration setting
@@ -171,13 +171,13 @@ func (s *ConfigServiceImpl) DeleteConfigSetting(key string) error {
 	if key == "" {
 		return fmt.Errorf("configuration key cannot be empty")
 	}
-	
+
 	// Get existing setting for logging
 	existing, err := s.configRepo.GetConfigSetting(key)
 	if err != nil {
 		return fmt.Errorf("failed to get existing setting: %w", err)
 	}
-	
+
 	// Log the deletion
 	change := &domain.ConfigChangeLog{
 		SettingKey: key,
@@ -186,12 +186,8 @@ func (s *ConfigServiceImpl) DeleteConfigSetting(key string) error {
 		ChangeType: domain.ConfigChangeTypeDelete,
 		Reason:     "Configuration deletion",
 	}
-	
-	if err := s.configRepo.LogConfigChange(change); err != nil {
-		return fmt.Errorf("failed to log configuration change: %w", err)
-	}
-	
-	return s.configRepo.DeleteConfigSetting(key)
+
+	return s.configRepo.DeleteConfigSettingWithChange(key, change)
 }
 
 // ValidateConfigSetting validates a complete configuration setting
@@ -205,21 +201,21 @@ func (s *ConfigServiceImpl) ValidateConfigValue(setting *domain.ConfigSetting, v
 		IsValid: true,
 		Errors:  make(map[string]string),
 	}
-	
+
 	validation := setting.Validation
-	
+
 	// Check if value is required
 	if validation.Required && s.isEmptyValue(value) {
 		result.IsValid = false
 		result.Errors["value"] = "Value is required"
 		return result, nil
 	}
-	
+
 	// Skip further validation if value is empty and not required
 	if s.isEmptyValue(value) && !validation.Required {
 		return result, nil
 	}
-	
+
 	// Type-specific validation
 	switch setting.Type {
 	case domain.ConfigTypeString, domain.ConfigTypeEmail, domain.ConfigTypeURL, domain.ConfigTypeIP, domain.ConfigTypePath:
@@ -239,7 +235,7 @@ func (s *ConfigServiceImpl) ValidateConfigValue(setting *domain.ConfigSetting, v
 	default:
 		// Unknown type, skip validation
 	}
-	
+
 	return result, nil
 }
 
@@ -248,7 +244,7 @@ func (s *ConfigServiceImpl) isEmptyValue(value interface{}) bool {
 	if value == nil {
 		return true
 	}
-	
+
 	switch v := value.(type) {
 	case string:
 		return strings.TrimSpace(v) == ""
@@ -264,29 +260,29 @@ func (s *ConfigServiceImpl) isEmptyValue(value interface{}) bool {
 // validateStringValue validates string values
 func (s *ConfigServiceImpl) validateStringValue(value interface{}, validation domain.ConfigValidation, configType domain.ConfigType) *domain.ConfigValidationResult {
 	result := &domain.ConfigValidationResult{IsValid: true, Errors: make(map[string]string)}
-	
+
 	strValue, ok := value.(string)
 	if !ok {
 		result.IsValid = false
 		result.Errors["value"] = "Value must be a string"
 		return result
 	}
-	
+
 	// Length validation
 	if validation.Min != nil {
-		if minLength, ok := validation.Min.(int); ok && len(strValue) < minLength {
+		if minLength, ok := boundInt(validation.Min); ok && len(strValue) < minLength {
 			result.IsValid = false
 			result.Errors["min_length"] = fmt.Sprintf("Value must be at least %d characters long", minLength)
 		}
 	}
-	
+
 	if validation.Max != nil {
-		if maxLength, ok := validation.Max.(int); ok && len(strValue) > maxLength {
+		if maxLength, ok := boundInt(validation.Max); ok && len(strValue) > maxLength {
 			result.IsValid = false
 			result.Errors["max_length"] = fmt.Sprintf("Value must be at most %d characters long", maxLength)
 		}
 	}
-	
+
 	// Pattern validation
 	if validation.Pattern != "" {
 		matched, err := regexp.MatchString(validation.Pattern, strValue)
@@ -295,7 +291,7 @@ func (s *ConfigServiceImpl) validateStringValue(value interface{}, validation do
 			result.Errors["pattern"] = "Value does not match required pattern"
 		}
 	}
-	
+
 	// Type-specific pattern validation
 	switch configType {
 	case domain.ConfigTypeEmail:
@@ -326,14 +322,14 @@ func (s *ConfigServiceImpl) validateStringValue(value interface{}, validation do
 			result.Errors["port"] = "Invalid port number (must be 1-65535)"
 		}
 	}
-	
+
 	return result
 }
 
 // validateIntValue validates integer values
 func (s *ConfigServiceImpl) validateIntValue(value interface{}, validation domain.ConfigValidation) *domain.ConfigValidationResult {
 	result := &domain.ConfigValidationResult{IsValid: true, Errors: make(map[string]string)}
-	
+
 	var intValue int64
 	switch v := value.(type) {
 	case int:
@@ -355,30 +351,30 @@ func (s *ConfigServiceImpl) validateIntValue(value interface{}, validation domai
 		result.Errors["value"] = "Value must be an integer"
 		return result
 	}
-	
+
 	// Min validation
 	if validation.Min != nil {
-		if minVal, ok := validation.Min.(int); ok && intValue < int64(minVal) {
+		if minVal, ok := boundInt(validation.Min); ok && intValue < int64(minVal) {
 			result.IsValid = false
 			result.Errors["min"] = fmt.Sprintf("Value must be at least %d", minVal)
 		}
 	}
-	
+
 	// Max validation
 	if validation.Max != nil {
-		if maxVal, ok := validation.Max.(int); ok && intValue > int64(maxVal) {
+		if maxVal, ok := boundInt(validation.Max); ok && intValue > int64(maxVal) {
 			result.IsValid = false
 			result.Errors["max"] = fmt.Sprintf("Value must be at most %d", maxVal)
 		}
 	}
-	
+
 	return result
 }
 
 // validateFloatValue validates float values
 func (s *ConfigServiceImpl) validateFloatValue(value interface{}, validation domain.ConfigValidation) *domain.ConfigValidationResult {
 	result := &domain.ConfigValidationResult{IsValid: true, Errors: make(map[string]string)}
-	
+
 	var floatValue float64
 	switch v := value.(type) {
 	case float64:
@@ -398,30 +394,30 @@ func (s *ConfigServiceImpl) validateFloatValue(value interface{}, validation dom
 		result.Errors["value"] = "Value must be a number"
 		return result
 	}
-	
+
 	// Min validation
 	if validation.Min != nil {
-		if minVal, ok := validation.Min.(float64); ok && floatValue < minVal {
+		if minVal, ok := boundFloat(validation.Min); ok && floatValue < minVal {
 			result.IsValid = false
 			result.Errors["min"] = fmt.Sprintf("Value must be at least %f", minVal)
 		}
 	}
-	
+
 	// Max validation
 	if validation.Max != nil {
-		if maxVal, ok := validation.Max.(float64); ok && floatValue > maxVal {
+		if maxVal, ok := boundFloat(validation.Max); ok && floatValue > maxVal {
 			result.IsValid = false
 			result.Errors["max"] = fmt.Sprintf("Value must be at most %f", maxVal)
 		}
 	}
-	
+
 	return result
 }
 
 // validateBoolValue validates boolean values
 func (s *ConfigServiceImpl) validateBoolValue(value interface{}) *domain.ConfigValidationResult {
 	result := &domain.ConfigValidationResult{IsValid: true, Errors: make(map[string]string)}
-	
+
 	switch value.(type) {
 	case bool:
 		// Valid boolean
@@ -435,14 +431,14 @@ func (s *ConfigServiceImpl) validateBoolValue(value interface{}) *domain.ConfigV
 		result.IsValid = false
 		result.Errors["value"] = "Value must be a boolean"
 	}
-	
+
 	return result
 }
 
 // validateDurationValue validates duration values
 func (s *ConfigServiceImpl) validateDurationValue(value interface{}, validation domain.ConfigValidation) *domain.ConfigValidationResult {
 	result := &domain.ConfigValidationResult{IsValid: true, Errors: make(map[string]string)}
-	
+
 	var durationStr string
 	switch v := value.(type) {
 	case string:
@@ -452,7 +448,7 @@ func (s *ConfigServiceImpl) validateDurationValue(value interface{}, validation 
 		result.Errors["value"] = "Value must be a string duration (e.g., '5m', '1h')"
 		return result
 	}
-	
+
 	// Parse duration
 	duration, err := time.ParseDuration(durationStr)
 	if err != nil {
@@ -460,7 +456,7 @@ func (s *ConfigServiceImpl) validateDurationValue(value interface{}, validation 
 		result.Errors["value"] = "Invalid duration format (use Go duration format, e.g., '5m', '1h30m')"
 		return result
 	}
-	
+
 	// Min validation
 	if validation.Min != nil {
 		if minStr, ok := validation.Min.(string); ok {
@@ -471,7 +467,7 @@ func (s *ConfigServiceImpl) validateDurationValue(value interface{}, validation 
 			}
 		}
 	}
-	
+
 	// Max validation
 	if validation.Max != nil {
 		if maxStr, ok := validation.Max.(string); ok {
@@ -482,28 +478,28 @@ func (s *ConfigServiceImpl) validateDurationValue(value interface{}, validation 
 			}
 		}
 	}
-	
+
 	return result
 }
 
 // validateJSONValue validates JSON/array values
 func (s *ConfigServiceImpl) validateJSONValue(value interface{}) *domain.ConfigValidationResult {
 	result := &domain.ConfigValidationResult{IsValid: true, Errors: make(map[string]string)}
-	
+
 	// Try to marshal to JSON to validate structure
 	_, err := json.Marshal(value)
 	if err != nil {
 		result.IsValid = false
 		result.Errors["value"] = "Value must be valid JSON"
 	}
-	
+
 	return result
 }
 
 // validateSelectValue validates select values
 func (s *ConfigServiceImpl) validateSelectValue(value interface{}, validation domain.ConfigValidation) *domain.ConfigValidationResult {
 	result := &domain.ConfigValidationResult{IsValid: true, Errors: make(map[string]string)}
-	
+
 	var strValue string
 	switch v := value.(type) {
 	case string:
@@ -511,7 +507,7 @@ func (s *ConfigServiceImpl) validateSelectValue(value interface{}, validation do
 	default:
 		strValue = fmt.Sprintf("%v", value)
 	}
-	
+
 	// Check if value is in allowed options
 	if len(validation.Options) > 0 {
 		found := false
@@ -521,13 +517,13 @@ func (s *ConfigServiceImpl) validateSelectValue(value interface{}, validation do
 				break
 			}
 		}
-		
+
 		if !found {
 			result.IsValid = false
 			result.Errors["options"] = fmt.Sprintf("Value must be one of: %v", validation.Options)
 		}
 	}
-	
+
 	return result
 }
 
@@ -536,37 +532,37 @@ func (s *ConfigServiceImpl) ResetConfigSetting(key string, updatedBy string) err
 	if key == "" {
 		return fmt.Errorf("configuration key cannot be empty")
 	}
-	
+
 	// Get existing setting
 	existing, err := s.configRepo.GetConfigSetting(key)
 	if err != nil {
 		return fmt.Errorf("failed to get existing setting: %w", err)
 	}
-	
+
 	// Find default value from default settings
 	defaultSettings := domain.DefaultConfigSettings()
 	var defaultValue interface{}
-	
+
 	for _, defaultSetting := range defaultSettings {
 		if defaultSetting.Key == key {
 			defaultValue = defaultSetting.Value
 			break
 		}
 	}
-	
+
 	if defaultValue == nil {
 		return fmt.Errorf("no default value found for key: %s", key)
 	}
-	
+
 	// Store old value for logging
 	oldValue := existing.Value
-	
+
 	// Update the setting with default value
 	existing.Value = defaultValue
 	existing.UpdatedAt = time.Now()
 	existing.Version++
 	existing.UpdatedBy = updatedBy
-	
+
 	// Log the reset
 	change := &domain.ConfigChangeLog{
 		SettingKey: key,
@@ -576,12 +572,8 @@ func (s *ConfigServiceImpl) ResetConfigSetting(key string, updatedBy string) err
 		ChangeType: domain.ConfigChangeTypeReset,
 		Reason:     "Reset to default value",
 	}
-	
-	if err := s.configRepo.LogConfigChange(change); err != nil {
-		return fmt.Errorf("failed to log configuration change: %w", err)
-	}
-	
-	return s.configRepo.SaveConfigSetting(existing)
+
+	return s.configRepo.SaveConfigSettingWithChange(existing, change)
 }
 
 // GetConfigChangeLog retrieves the change log for a configuration setting
@@ -594,11 +586,11 @@ func (s *ConfigServiceImpl) ReloadConfiguration(keys []string) (*domain.ConfigRe
 	if s.reloader == nil {
 		return &domain.ConfigReloadResult{
 			Success: false,
-			Message: "No configuration reloader available",
-			Errors:  []string{"Configuration reloader not configured"},
+			Message: "Configuration saved but not applied: no reloader is connected to this process",
+			Errors:  []string{"configuration reloader not configured"},
 		}, nil
 	}
-	
+
 	return s.reloader.Reload(keys)
 }
 
@@ -617,7 +609,7 @@ func (s *ConfigServiceImpl) ExportConfiguration() (map[string]interface{}, error
 	if err != nil {
 		return nil, fmt.Errorf("failed to get all settings: %w", err)
 	}
-	
+
 	export := make(map[string]interface{})
 	for _, setting := range settings {
 		if !setting.IsSecret {
@@ -626,7 +618,7 @@ func (s *ConfigServiceImpl) ExportConfiguration() (map[string]interface{}, error
 			export[setting.Key] = "***SECRET***"
 		}
 	}
-	
+
 	return export, nil
 }
 
@@ -635,10 +627,10 @@ func (s *ConfigServiceImpl) ImportConfiguration(data map[string]interface{}, imp
 	if len(data) == 0 {
 		return fmt.Errorf("no configuration data to import")
 	}
-	
+
 	var errors []string
 	successCount := 0
-	
+
 	for key, value := range data {
 		// Check if setting exists
 		_, err := s.configRepo.GetConfigSetting(key)
@@ -654,7 +646,7 @@ func (s *ConfigServiceImpl) ImportConfiguration(data map[string]interface{}, imp
 				IsSecret:    false,
 				IsReadOnly:  false,
 			}
-			
+
 			if err := s.CreateConfigSetting(newSetting); err != nil {
 				errors = append(errors, fmt.Sprintf("Failed to create setting %s: %v", key, err))
 			} else {
@@ -669,11 +661,11 @@ func (s *ConfigServiceImpl) ImportConfiguration(data map[string]interface{}, imp
 			}
 		}
 	}
-	
+
 	if len(errors) > 0 {
 		return fmt.Errorf("import completed with errors: %v", errors)
 	}
-	
+
 	return nil
 }
 
@@ -695,5 +687,27 @@ func (s *ConfigServiceImpl) inferConfigType(value interface{}) domain.ConfigType
 		return domain.ConfigTypeJSON
 	default:
 		return domain.ConfigTypeString
+	}
+}
+
+// boundInt reads a validation bound. Bounds are ints when built in code and
+// float64 once they went through JSON (API requests, BBolt storage).
+func boundInt(v interface{}) (int, bool) {
+	f, ok := boundFloat(v)
+	return int(f), ok
+}
+
+func boundFloat(v interface{}) (float64, bool) {
+	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
+	case float64:
+		return n, true
+	case float32:
+		return float64(n), true
+	default:
+		return 0, false
 	}
 }
