@@ -208,3 +208,86 @@ test("viewers and operators cannot reach the configuration API", async ({ page, 
     .click();
   await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar" }).click();
 });
+
+test("alarm rule fires on a live metric, is acknowledged and closes", async ({ page, browser }) => {
+  const rule = `e2e alarm ${Date.now().toString(36)}`;
+  await login(page);
+  await page.goto("/alarms");
+  await page.getByRole("tab", { name: "Reglas" }).click();
+  await page.getByTestId("add-rule").click();
+  const dialog = page.getByRole("dialog");
+  await dialog.getByLabel("Nombre").fill(rule);
+  const option = dialog.getByLabel("Métrica").locator("option", { hasText: "holding_reg02" });
+  await dialog.getByLabel("Métrica").selectOption((await option.getAttribute("value")) ?? "");
+  await dialog.getByLabel("Severidad").selectOption("critical");
+  await dialog.getByLabel("Operador").selectOption(">=");
+  await dialog.getByLabel("Valor", { exact: true }).fill("0"); // a uint16 register always satisfies it
+  await dialog.getByRole("button", { name: "Guardar" }).click();
+  const ruleRow = page.getByTestId("rules-table").getByRole("row").filter({ hasText: rule });
+  await expect(ruleRow).toBeVisible();
+
+  // The new rule is checked against the current value right away.
+  await expect(page.getByTestId("alarm-badge")).toBeVisible({ timeout: 15_000 });
+  await page.getByRole("tab", { name: "Abiertas" }).click();
+  const alarm = page.getByTestId("alarms-open").getByRole("row").filter({ hasText: rule });
+  await expect(alarm).toBeVisible();
+  await expect(alarm).toContainText("Activa");
+  await expect(page.getByTestId("stat-critical")).not.toHaveText("0");
+
+  // A viewer sees the alarm but cannot acknowledge it nor edit rules.
+  const name = `e2ev${Date.now().toString(36)}`;
+  await page.goto("/admin/users");
+  await page.getByRole("button", { name: "Nuevo usuario" }).click();
+  const u = page.getByRole("dialog");
+  await u.getByLabel("Usuario").fill(name);
+  await u.getByLabel("Contraseña").fill("viewer-pass-1");
+  await u.getByLabel("Rol").selectOption("viewer");
+  await u.getByRole("button", { name: "Guardar" }).click();
+  await expect(page.getByTestId("users-table").getByRole("row").filter({ hasText: name })).toBeVisible();
+  const ctx = await browser.newContext();
+  const viewer = await ctx.newPage();
+  await login(viewer, name, "viewer-pass-1");
+  await viewer.goto("/alarms");
+  await expect(viewer.getByTestId("alarms-open").getByRole("row").filter({ hasText: rule })).toBeVisible();
+  await expect(viewer.getByRole("button", { name: "Reconocer" })).toHaveCount(0);
+  await viewer.getByRole("tab", { name: "Reglas" }).click();
+  await expect(viewer.getByTestId("add-rule")).toHaveCount(0);
+  await ctx.close();
+
+  // Acknowledge, then delete the rule: the alarm closes and moves to history.
+  await page.goto("/alarms");
+  await page
+    .getByTestId("alarms-open")
+    .getByRole("row")
+    .filter({ hasText: rule })
+    .getByRole("button", { name: "Reconocer" })
+    .click();
+  await expect(page.getByTestId("alarms-open").getByRole("row").filter({ hasText: rule })).toContainText(
+    "Reconocida por admin",
+  );
+  await page.getByRole("tab", { name: "Reglas" }).click();
+  await page
+    .getByTestId("rules-table")
+    .getByRole("row")
+    .filter({ hasText: rule })
+    .getByRole("button", { name: "Eliminar" })
+    .click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar" }).click();
+  await expect(page.getByTestId("rules-table").getByRole("row").filter({ hasText: rule })).toHaveCount(0);
+  await page.getByRole("tab", { name: "Historial" }).click();
+  const hist = page.getByTestId("alarms-all").getByRole("row").filter({ hasText: rule });
+  await expect(hist).toContainText("Normalizada");
+
+  // Audited.
+  await page.goto("/events");
+  await page.getByRole("tab", { name: "Auditoría" }).click();
+  await expect(page.getByTestId("audit-table")).toContainText("alarm.ack");
+  await expect(page.getByTestId("audit-table")).toContainText("alarm.rule");
+
+  // Clean up the throwaway user.
+  await page.goto("/admin/users");
+  const urow = page.getByTestId("users-table").getByRole("row").filter({ hasText: name });
+  await urow.getByRole("button", { name: "Eliminar" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Eliminar" }).click();
+  await expect(urow).toHaveCount(0);
+});

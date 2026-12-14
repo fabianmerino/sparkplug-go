@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { type ReactNode, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useAlarmSummary } from "@/api/alarms";
 import { useHost, useInfo } from "@/api/queries";
 import { allows, useChangePassword, useCurrentUser, useLogout } from "@/auth/session";
 import { Button } from "@/components/ui/button";
@@ -30,7 +31,17 @@ import { applyTheme, currentTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 import { useLive } from "@/live/provider";
 
-function NavLink({ to, icon, children }: { to: string; icon: ReactNode; children: ReactNode }) {
+function NavLink({
+  to,
+  icon,
+  children,
+  badge,
+}: {
+  to: string;
+  icon: ReactNode;
+  children: ReactNode;
+  badge?: ReactNode;
+}) {
   const path = useRouterState({ select: (s) => s.location.pathname });
   const active =
     to === "/"
@@ -46,6 +57,7 @@ function NavLink({ to, icon, children }: { to: string; icon: ReactNode; children
     >
       {icon}
       <span className="hidden lg:inline">{children}</span>
+      {badge}
     </Link>
   );
 }
@@ -217,6 +229,8 @@ export function AppShell({ children }: { children: ReactNode }) {
   const me = useCurrentUser();
   const info = useInfo();
   const admin = allows(me.role, "admin");
+  const summary = useAlarmSummary(info.data?.alarms === true);
+  const unacked = summary.data?.unacked ?? 0;
   return (
     <div className="flex h-full">
       <aside className="flex w-14 shrink-0 flex-col border-r bg-card/40 lg:w-56">
@@ -231,7 +245,20 @@ export function AppShell({ children }: { children: ReactNode }) {
           <NavLink to="/" icon={<LayoutDashboard />}>
             {t("nav.overview")}
           </NavLink>
-          <NavLink to="/alarms" icon={<Bell />}>
+          <NavLink
+            to="/alarms"
+            icon={<Bell />}
+            badge={
+              unacked > 0 ? (
+                <span
+                  data-testid="alarm-badge"
+                  className="ml-auto rounded-full bg-bad px-1.5 text-[10px] font-semibold text-white tabular-nums"
+                >
+                  {unacked}
+                </span>
+              ) : null
+            }
+          >
             {t("nav.alarms")}
           </NavLink>
           <NavLink to="/events" icon={<Activity />}>

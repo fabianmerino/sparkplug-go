@@ -19,6 +19,7 @@ tags:
   - name: plant
   - name: commands
   - name: history
+  - name: alarms
   - name: admin
 paths:
   /health:
@@ -464,6 +465,105 @@ paths:
         "204": { description: Deleted }
         "404": { $ref: "#/components/responses/Error" }
         "409": { $ref: "#/components/responses/Error" }
+  /api/alarms:
+    get:
+      tags: [alarms]
+      summary: List alarms, newest first
+      parameters:
+        - { name: state, in: query, schema: { type: string, enum: [open, all], default: open }, description: "open = active or unacknowledged" }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 1000, default: 200 } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/Alarm" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/alarms/summary:
+    get:
+      tags: [alarms]
+      summary: Count open alarms
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlarmSummary" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/alarms/{alarmID}/ack:
+    post:
+      tags: [alarms]
+      summary: Acknowledge an alarm (operator)
+      parameters:
+        - { name: alarmID, in: path, required: true, schema: { type: string } }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Alarm" }
+        "404": { $ref: "#/components/responses/Error" }
+  /api/alarm-rules:
+    get:
+      tags: [alarms]
+      summary: List alarm rules
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: "#/components/schemas/AlarmRule" }
+        "404": { $ref: "#/components/responses/Error" }
+    post:
+      tags: [alarms]
+      summary: Create an alarm rule (admin)
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlarmRuleRequest" }
+      responses:
+        "201":
+          description: Created
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlarmRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+  /api/alarm-rules/{ruleID}:
+    put:
+      tags: [alarms]
+      summary: Replace an alarm rule (admin)
+      parameters:
+        - { name: ruleID, in: path, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/AlarmRuleRequest" }
+      responses:
+        "200":
+          description: OK
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AlarmRule" }
+        "400": { $ref: "#/components/responses/Error" }
+        "404": { $ref: "#/components/responses/Error" }
+        "422": { $ref: "#/components/responses/Error" }
+    delete:
+      tags: [alarms]
+      summary: Delete an alarm rule and close its alarm (admin)
+      parameters:
+        - { name: ruleID, in: path, required: true, schema: { type: string } }
+      responses:
+        "204": { description: Deleted }
+        "404": { $ref: "#/components/responses/Error" }
 components:
   securitySchemes:
     cookieAuth: { type: apiKey, in: cookie, name: sp_session }
@@ -496,12 +596,13 @@ components:
       enum: [GOOD, STALE, BAD]
     Info:
       type: object
-      required: [title, version, auth_enabled, config_server]
+      required: [title, version, auth_enabled, config_server, alarms]
       properties:
         title: { type: string }
         version: { type: string }
         auth_enabled: { type: boolean }
         config_server: { type: boolean, description: True when config_server.url is set }
+        alarms: { type: boolean, description: True when the alarm engine is enabled }
     LoginRequest:
       type: object
       required: [username, password]
@@ -683,6 +784,58 @@ components:
         details: {}
         success: { type: boolean }
         error: { type: string }
+    AlarmSeverity:
+      type: string
+      enum: [warning, critical]
+    AlarmRuleRequest:
+      type: object
+      required: [name, enabled, severity, group_id, node_id, metric, kind, op]
+      properties:
+        name: { type: string }
+        enabled: { type: boolean }
+        severity: { $ref: "#/components/schemas/AlarmSeverity" }
+        group_id: { type: string }
+        node_id: { type: string }
+        device_id: { type: string, description: Empty for a node metric }
+        metric: { type: string }
+        kind: { type: string, enum: [threshold, state] }
+        op: { type: string, enum: [">", ">=", "<", "<=", "==", "!=", bad_quality] }
+        value: { description: "Number for threshold rules; any value for ==/!=; omitted for bad_quality" }
+    AlarmRule:
+      allOf:
+        - { $ref: "#/components/schemas/AlarmRuleRequest" }
+        - type: object
+          required: [id, created_at, updated_at]
+          properties:
+            id: { type: string }
+            created_by: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    Alarm:
+      type: object
+      required: [id, rule_id, rule_name, severity, metric, message, active, triggered_at, acked]
+      properties:
+        id: { type: string }
+        rule_id: { type: string }
+        rule_name: { type: string }
+        severity: { $ref: "#/components/schemas/AlarmSeverity" }
+        metric: { type: string, description: "group/node[/device]/name" }
+        message: { type: string }
+        active: { type: boolean, description: The condition still holds }
+        triggered_at: { type: string, format: date-time }
+        cleared_at: { type: string, format: date-time }
+        trigger_value: {}
+        value: { description: Latest value seen }
+        acked: { type: boolean }
+        acked_at: { type: string, format: date-time }
+        acked_by: { type: string }
+    AlarmSummary:
+      type: object
+      required: [active, unacked, critical]
+      properties:
+        active: { type: integer }
+        unacked: { type: integer }
+        critical: { type: integer }
     User:
       type: object
       required: [username, role, disabled, created_at, updated_at]

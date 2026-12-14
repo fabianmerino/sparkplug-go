@@ -20,6 +20,7 @@ type Config struct {
 	Auth    AuthConfig    `mapstructure:"auth"`
 	Console ConsoleConfig `mapstructure:"console"`
 	History HistoryConfig `mapstructure:"history"`
+	Alarms  AlarmsConfig  `mapstructure:"alarms"`
 	// ConfigServer is the base URL of the configuration server
 	// (http://host:port); empty disables the configuration screens.
 	ConfigServer ConfigServerConfig `mapstructure:"config_server"`
@@ -67,6 +68,13 @@ type HistoryConfig struct {
 	CompressAfter time.Duration `mapstructure:"compress_after"`
 }
 
+// AlarmsConfig controls the alarm engine.
+type AlarmsConfig struct {
+	Enabled bool `mapstructure:"enabled"`
+	// MaxHistory bounds the closed alarms kept (default 5000).
+	MaxHistory int `mapstructure:"max_history"`
+}
+
 // ConfigServerConfig locates the configuration server.
 type ConfigServerConfig struct {
 	URL string `mapstructure:"url"`
@@ -98,6 +106,8 @@ func Load(base *coreconfig.ConfigBase) (*Config, error) {
 	viper.SetDefault("history.backend", "bbolt")
 	viper.SetDefault("history.path", filepath.Join(dataDir, "history.db"))
 	viper.SetDefault("history.retention", "168h")
+	viper.SetDefault("alarms.enabled", true)
+	viper.SetDefault("alarms.max_history", 5000)
 	viper.SetDefault("commands.require_writable", true)
 
 	for key, env := range map[string]string{
@@ -114,6 +124,8 @@ func Load(base *coreconfig.ConfigBase) (*Config, error) {
 		"history.path":              "SPARKPLUG_HISTORY_PATH",
 		"history.url":               "SPARKPLUG_HISTORY_URL",
 		"history.compress_after":    "SPARKPLUG_HISTORY_COMPRESS_AFTER",
+		"alarms.enabled":            "SPARKPLUG_ALARMS_ENABLED",
+		"alarms.max_history":        "SPARKPLUG_ALARMS_MAX_HISTORY",
 		"config_server.url":         "SPARKPLUG_CONFIG_SERVER_URL",
 		"history.retention":         "SPARKPLUG_HISTORY_RETENTION",
 		"commands.require_writable": "SPARKPLUG_COMMANDS_REQUIRE_WRITABLE",

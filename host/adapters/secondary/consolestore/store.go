@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"time"
 
+	"github.com/fabianmerino/sparkplug-go/host/alarms"
 	"github.com/fabianmerino/sparkplug-go/host/audit"
 	"github.com/fabianmerino/sparkplug-go/host/auth"
 	bolt "go.etcd.io/bbolt"
@@ -20,6 +21,8 @@ var (
 	bucketUsers    = []byte("users")
 	bucketSessions = []byte("sessions")
 	bucketAudit    = []byte("audit")
+	bucketRules    = []byte("alarm_rules")
+	bucketAlarms   = []byte("alarms")
 )
 
 // Store implements auth.Store and audit.Store on BBolt.
@@ -29,8 +32,9 @@ type Store struct {
 }
 
 var (
-	_ auth.Store  = (*Store)(nil)
-	_ audit.Store = (*Store)(nil)
+	_ auth.Store   = (*Store)(nil)
+	_ audit.Store  = (*Store)(nil)
+	_ alarms.Store = (*Store)(nil)
 )
 
 // Open opens (creating if needed) the console database. maxAudit bounds the
@@ -46,7 +50,7 @@ func Open(path string, maxAudit int) (*Store, error) {
 		return nil, fmt.Errorf("open console db %s: %w", path, err)
 	}
 	err = db.Update(func(tx *bolt.Tx) error {
-		for _, b := range [][]byte{bucketUsers, bucketSessions, bucketAudit} {
+		for _, b := range [][]byte{bucketUsers, bucketSessions, bucketAudit, bucketRules, bucketAlarms} {
 			if _, err := tx.CreateBucketIfNotExists(b); err != nil {
 				return err
 			}

@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/fabianmerino/sparkplug-go/host/alarms/alarmtest"
 	"github.com/fabianmerino/sparkplug-go/host/audit"
 	"github.com/fabianmerino/sparkplug-go/host/audit/audittest"
 	"github.com/fabianmerino/sparkplug-go/host/auth"
@@ -43,3 +44,5 @@ func TestDataSurvivesReopen(t *testing.T) {
 	require.NoError(t, s.Append(e))
 	assert.Equal(t, uint64(2), e.ID, "IDs continue after a restart")
 }
+
+func TestAlarmStoreContract(t *testing.T) { alarmtest.RunStoreContract(t, open(t, 0)) }

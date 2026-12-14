@@ -42,6 +42,8 @@ type Options struct {
 	ConfigServerURL string
 	// History serves GET /api/metrics/{id}/history; nil disables it.
 	History HistoryReader
+	// Alarms serves /api/alarms and /api/alarm-rules; nil answers 404.
+	Alarms AlarmService
 }
 
 // NewHandler creates a new REST API handler
@@ -61,6 +63,7 @@ func NewHandler(appService ports.ApplicationService, opts ...Options) *Handler {
 	}
 	h.opts.Info.AuthEnabled = h.auth != nil
 	h.opts.Info.ConfigServer = h.opts.ConfigServerURL != ""
+	h.opts.Info.Alarms = h.opts.Alarms != nil
 	return h
 }
 
@@ -194,7 +197,12 @@ func (h *Handler) SetupRoutes(router *gin.Engine) {
 	viewer.GET("/metrics/:metricID/history", h.getMetricHistory)
 	viewer.GET("/metrics/device/:deviceID", h.getMetricsByDeviceID)
 
+	viewer.GET("/alarms", h.listAlarms)
+	viewer.GET("/alarms/summary", h.alarmSummary)
+	viewer.GET("/alarm-rules", h.listAlarmRules)
+
 	operator := authed.Group("", RequireRole(auth.RoleOperator))
+	operator.POST("/alarms/:alarmID/ack", h.ackAlarm)
 	operator.POST("/nodes", h.createNode)
 	operator.POST("/nodes/command", h.sendNodeCommand)
 	operator.POST("/nodes/rebirth", h.rebirthNode)
@@ -203,6 +211,9 @@ func (h *Handler) SetupRoutes(router *gin.Engine) {
 
 	admin := authed.Group("", RequireRole(auth.RoleAdmin))
 	h.setupConfigProxy(admin)
+	admin.POST("/alarm-rules", h.saveAlarmRule)
+	admin.PUT("/alarm-rules/:ruleID", h.saveAlarmRule)
+	admin.DELETE("/alarm-rules/:ruleID", h.deleteAlarmRule)
 	admin.GET("/audit", h.getAudit)
 	admin.GET("/users", h.listUsers)
 	admin.POST("/users", h.createUser)

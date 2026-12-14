@@ -46,6 +46,10 @@ console:
   path: data/console.db # users, sessions and audit log
   audit_max_entries: 100000
 
+alarms:
+  enabled: true # threshold/state rules on live metrics, managed from the console
+  max_history: 5000 # closed alarms kept
+
 history:
   enabled: true
   backend: bbolt # bbolt (embedded file, default) or timescale

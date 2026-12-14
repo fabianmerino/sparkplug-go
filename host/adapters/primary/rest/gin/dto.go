@@ -91,6 +91,8 @@ type InfoDTO struct {
 	AuthEnabled bool   `json:"auth_enabled"`
 	// ConfigServer is true when config_server.url is set.
 	ConfigServer bool `json:"config_server"`
+	// Alarms is true when the alarm engine is enabled.
+	Alarms bool `json:"alarms"`
 }
 
 // HostDTO describes the Primary Host instance.

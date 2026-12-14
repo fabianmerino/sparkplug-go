@@ -118,7 +118,7 @@ host/adapters/primary/rest/gin/openapi.yaml
 | **1 — MVP UI** | Esqueleto `web/`, embed, Docker y CI; pantallas 1 a 7 | Playwright contra el stack de simuladores: login, ver los 4 dispositivos, escribir `holding_reg01` y ver el cambio, rebirth, sesión de viewer sin botones de escritura |
 | **2 — Historial** | Almacén de historial en el host (BBolt por métrica con retención configurable; interfaz `ports.MetricHistory` para poder cambiarlo a TimescaleDB), `GET /api/metrics/{id}/history`, tendencias de rango libre y export CSV | Tendencia de 24 h fluida; la retención borra lo viejo |
 | **3 — Configuración** | Pantallas del config server (ajustes, guardado vs aplicado, changelog, export/import) y edición validada de los archivos de dispositivos de cada driver | Un cambio inválido se rechaza con su motivo; uno válido se aplica por hot reload y se ve en la salud del driver |
-| **4 — Operación** | Alarmas simples (umbral y estado por métrica) con reconocimiento, administración de usuarios, OIDC opcional | Según el alcance que se acuerde |
+| **4 — Operación** | Alarmas simples (umbral y estado por métrica) con reconocimiento, administración de usuarios, OIDC opcional (**hecho salvo OIDC**, que sigue como extensión) | Según el alcance que se acuerde |
 
 Dimensiones orientativas: fase 0 en torno a una semana, fase 1 entre una y dos, fases 2 y 3 alrededor de una cada una.
 

@@ -12,6 +12,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/repository"
 	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
+	"github.com/fabianmerino/sparkplug-go/host/alarms"
 	"github.com/fabianmerino/sparkplug-go/host/application"
 	"github.com/fabianmerino/sparkplug-go/host/audit"
 	"github.com/fabianmerino/sparkplug-go/host/auth"
@@ -422,4 +423,63 @@ func TestConfigServerNotConfigured(t *testing.T) {
 	admin := f.login("admin")
 	assert.JSONEq(t, `{"configured":false,"reachable":false}`, f.do("GET", "/api/config-server/status", "", admin).Body.String())
 	assert.Equal(t, 404, f.do("GET", "/api/config-server/settings", "", admin).Code)
+}
+
+func TestAlarmsAPI(t *testing.T) {
+	var engine *alarms.Engine
+	f := newAPI(t, func(o *Options) {
+		e, err := alarms.NewEngine(alarms.NewMemoryStore(), alarms.Options{Audit: o.Audit})
+		require.NoError(t, err)
+		engine = e
+		o.Alarms = e
+	})
+	admin, op, viewer := f.login("admin"), f.login("op"), f.login("viewer")
+
+	rule := `{"name":"hot","enabled":true,"severity":"critical","group_id":"G","node_id":"E1","device_id":"D1","metric":"temp","kind":"threshold","op":">","value":50}`
+	assert.Equal(t, 403, f.do("POST", "/api/alarm-rules", rule, op).Code, "rules are admin only")
+	assert.Equal(t, 422, f.do("POST", "/api/alarm-rules", `{"name":"x","kind":"threshold","op":"==","group_id":"G","node_id":"E1","metric":"temp","value":1}`, admin).Code)
+	w := f.do("POST", "/api/alarm-rules", rule, admin)
+	require.Equal(t, 201, w.Code, w.Body.String())
+	var created AlarmRuleDTO
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &created))
+	require.NotEmpty(t, created.ID)
+
+	assert.Equal(t, 200, f.do("GET", "/api/alarm-rules", "", viewer).Code)
+	w = f.do("PUT", "/api/alarm-rules/"+created.ID, strings.Replace(rule, `"hot"`, `"very hot"`, 1), admin)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.Equal(t, 404, f.do("PUT", "/api/alarm-rules/nope", rule, admin).Code)
+
+	engine.Evaluate(&domain.Metric{GroupID: "G", NodeID: "E1", DeviceID: "D1", Name: "temp", Value: 77.0})
+	w = f.do("GET", "/api/alarms/summary", "", viewer)
+	assert.JSONEq(t, `{"active":1,"unacked":1,"critical":1}`, w.Body.String())
+
+	w = f.do("GET", "/api/alarms", "", viewer)
+	var list []AlarmDTO
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &list))
+	require.Len(t, list, 1)
+	assert.Equal(t, "very hot", list[0].RuleName)
+	assert.Equal(t, 400, f.do("GET", "/api/alarms?state=x", "", viewer).Code)
+	assert.Equal(t, 400, f.do("GET", "/api/alarms?limit=0", "", viewer).Code)
+
+	assert.Equal(t, 403, f.do("POST", "/api/alarms/"+list[0].ID+"/ack", "", viewer).Code)
+	w = f.do("POST", "/api/alarms/"+list[0].ID+"/ack", "", op)
+	require.Equal(t, 200, w.Code, w.Body.String())
+	assert.Contains(t, w.Body.String(), `"acked_by":"op"`)
+	assert.Equal(t, 404, f.do("POST", "/api/alarms/nope/ack", "", op).Code)
+
+	assert.Equal(t, 204, f.do("DELETE", "/api/alarm-rules/"+created.ID, "", admin).Code)
+	assert.Equal(t, 404, f.do("DELETE", "/api/alarm-rules/"+created.ID, "", admin).Code)
+
+	entries, _ := f.audit.List(audit.Query{ActionPrefix: "alarm."})
+	assert.GreaterOrEqual(t, len(entries), 4)
+}
+
+func TestAlarmsDisabled(t *testing.T) {
+	f := newAPI(t)
+	viewer := f.login("viewer")
+	for _, p := range []string{"/api/alarms", "/api/alarms/summary", "/api/alarm-rules"} {
+		assert.Equal(t, 404, f.do("GET", p, "", viewer).Code, p)
+	}
+	w := f.do("GET", "/api/info", "", nil)
+	assert.Contains(t, w.Body.String(), `"alarms":false`)
 }

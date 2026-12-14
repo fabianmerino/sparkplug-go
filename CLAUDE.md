@@ -76,6 +76,10 @@ Storage factory (`internal/adapters/secondary/storage/repository_factory.go`) se
 
 `host/history` records numeric/text samples behind `history.Store` (bbolt by default; `history.backend: timescale` uses `host/adapters/secondary/timescalestore` on TimescaleDB or plain PostgreSQL). Store tests share `history/historytest`; the Timescale tests need `SPARKPLUG_TEST_POSTGRES_URL` and skip without it (CI runs them against a TimescaleDB service).
 
+### Alarms
+
+`host/alarms` evaluates admin-defined rules (`threshold`: > >= < <=; `state`: == != bad_quality) on every metric update through `alarms.Publisher`, a `ports.MetricsPublisher` decorator like `history.Publisher`. An alarm stays open until its condition clears *and* someone acknowledges it (operator role); metrics with bad quality never raise or clear value rules. Rules and alarms persist in `console.db` (`consolestore`, buckets `alarm_rules`/`alarms`) or in memory with `storage.type: memory`; store tests share `alarms/alarmtest`. REST: `/api/alarms`, `/api/alarms/summary`, `/api/alarms/{id}/ack`, `/api/alarm-rules[/{id}]`; audited as `alarm.ack` and `alarm.rule`. Disable with `alarms.enabled: false`. OIDC is not implemented (local users only).
+
 ### Store & forward
 
 When `edge_node.store_forward.enabled` is set, `StoreForwardService` ([store_forward_service.go](core/application/store_forward_service.go)) decorates the Edge Node service: DDATA that can't reach the broker is queued in a BBolt-backed FIFO ([bbolt_metric_buffer.go](internal/adapters/secondary/storage/bbolt_metric_buffer.go), port `ports.MetricBuffer`) and replayed in order after reconnection, preserving metric timestamps. New data queues behind any pending backlog so ordering is never violated.

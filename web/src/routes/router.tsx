@@ -13,6 +13,7 @@ import { AppShell } from "@/components/app-shell";
 import { LiveProvider } from "@/live/provider";
 import { ConfigPage } from "./admin/config";
 import { UsersPage } from "./admin/users";
+import { AlarmsPage } from "./alarms";
 import { DevicePage } from "./device";
 import { EventsPage } from "./events";
 import { LoginPage } from "./login";
@@ -105,6 +106,8 @@ function AdminOnly({ children }: { children: React.ReactNode }) {
   return allows(me.role, "admin") ? children : <ForbiddenPage />;
 }
 
+const alarmsRoute = createRoute({ getParentRoute: () => appRoute, path: "/alarms", component: AlarmsPage });
+
 const usersRoute = createRoute({
   getParentRoute: () => appRoute,
   path: "/admin/users",
@@ -132,6 +135,7 @@ export const routeTree = rootRoute.addChildren([
     nodeRoute,
     deviceRoute,
     metricRoute,
+    alarmsRoute,
     eventsRoute,
     usersRoute,
     configRoute,

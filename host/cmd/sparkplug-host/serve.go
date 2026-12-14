@@ -14,6 +14,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/mqtt"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
 	"github.com/fabianmerino/sparkplug-go/core/config"
+	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
 	resthandler "github.com/fabianmerino/sparkplug-go/host/adapters/primary/rest/gin"
 	"github.com/fabianmerino/sparkplug-go/host/adapters/primary/web"
@@ -21,6 +22,7 @@ import (
 	"github.com/fabianmerino/sparkplug-go/host/adapters/secondary/consolestore"
 	"github.com/fabianmerino/sparkplug-go/host/adapters/secondary/historystore"
 	"github.com/fabianmerino/sparkplug-go/host/adapters/secondary/timescalestore"
+	"github.com/fabianmerino/sparkplug-go/host/alarms"
 	"github.com/fabianmerino/sparkplug-go/host/application"
 	"github.com/fabianmerino/sparkplug-go/host/audit"
 	"github.com/fabianmerino/sparkplug-go/host/auth"
@@ -31,15 +33,15 @@ import (
 
 // consoleStores opens the user/session/audit stores for the configured
 // storage type.
-func consoleStores(cfg *config.ConfigBase, hc *hostconfig.Config) (auth.Store, audit.Store, func(), error) {
+func consoleStores(cfg *config.ConfigBase, hc *hostconfig.Config) (auth.Store, audit.Store, alarms.Store, func(), error) {
 	if cfg.Storage.Type == "memory" {
-		return auth.NewMemoryStore(), audit.NewMemoryStore(hc.Console.AuditMaxLen), func() {}, nil
+		return auth.NewMemoryStore(), audit.NewMemoryStore(hc.Console.AuditMaxLen), alarms.NewMemoryStore(), func() {}, nil
 	}
 	s, err := consolestore.Open(hc.Console.Path, hc.Console.AuditMaxLen)
 	if err != nil {
-		return nil, nil, nil, err
+		return nil, nil, nil, nil, err
 	}
-	return s, s, func() { _ = s.Close() }, nil
+	return s, s, s, func() { _ = s.Close() }, nil
 }
 
 // historyStore opens the configured history backend and describes it for
@@ -83,7 +85,7 @@ func serve() error {
 	}
 
 	// Users, sessions and audit.
-	authStore, auditStore, closeConsole, err := consoleStores(cfg, hc)
+	authStore, auditStore, alarmStore, closeConsole, err := consoleStores(cfg, hc)
 	if err != nil {
 		return err
 	}
@@ -116,6 +118,25 @@ func serve() error {
 		defer recorder.Stop()
 		publisher = history.NewPublisher(publisher, recorder)
 		log.Printf("History enabled: %s, retention %s", desc, hc.History.Retention)
+	}
+
+	// Alarms evaluate every metric update; a new rule is checked against the
+	// current values right away.
+	var alarmEngine *alarms.Engine
+	if hc.Alarms.Enabled {
+		alarmEngine, err = alarms.NewEngine(alarmStore, alarms.Options{
+			Audit:      auditStore,
+			MaxHistory: hc.Alarms.MaxHistory,
+			Snapshot: func() []*domain.Metric {
+				ms, _ := metricRepo.FindAll()
+				return ms
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("start alarm engine: %w", err)
+		}
+		publisher = alarms.NewPublisher(publisher, alarmEngine)
+		log.Println("Alarm engine enabled")
 	}
 
 	sparkplugClient, err := mqtt.NewSparkplugClient(
@@ -152,6 +173,9 @@ func serve() error {
 	}
 	if recorder != nil {
 		restOpts.History = recorder
+	}
+	if alarmEngine != nil {
+		restOpts.Alarms = alarmEngine
 	}
 	restHandler := resthandler.NewHandler(appService, restOpts)
 	rebirthManager := mqtt.NewRebirthManager(sparkplugClient)

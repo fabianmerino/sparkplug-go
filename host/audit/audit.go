@@ -24,6 +24,7 @@ const (
 	ActionUserUpdate    = "user.update"
 	ActionUserDelete    = "user.delete"
 	ActionConfigChange  = "config.change"
+	ActionAlarmRule     = "alarm.rule"
 	ActionAlarmAck      = "alarm.ack"
 )
 
