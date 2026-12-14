@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -71,8 +72,10 @@ func TestRemote_WriteAppliesValidFile(t *testing.T) {
 
 	b, _ := os.ReadFile(path)
 	assert.Equal(t, "valid: 2\n", string(b))
-	fi, _ := os.Stat(path)
-	assert.Equal(t, os.FileMode(0o640), fi.Mode().Perm(), "file mode kept")
+	if runtime.GOOS != "windows" { // Windows has no Unix permission bits
+		fi, _ := os.Stat(path)
+		assert.Equal(t, os.FileMode(0o640), fi.Mode().Perm(), "file mode kept")
+	}
 	assert.Equal(t, "valid: 2\n", inv.node["Drivers/drv/Config"])
 	assert.NotEqual(t, before, inv.node["Drivers/drv/ConfigHash"])
 	assert.Equal(t, int64(1), inv.node["Drivers/drv/ConfigRevision"])
