@@ -13,6 +13,11 @@ type applicationService struct {
 	sparkplugPort ports.SparkplugService
 }
 
+// NewApplicationService creates the Primary Host use cases.
+//
+// Deprecated: the Primary Host owns its use cases in
+// github.com/fabianmerino/sparkplug-go/host/application. This copy is kept
+// frozen for compatibility and will be removed in a future core release.
 func NewApplicationService(
 	nodeRepo ports.NodeRepository,
 	deviceRepo ports.DeviceRepository,

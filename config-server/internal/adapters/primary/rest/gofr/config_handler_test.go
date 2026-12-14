@@ -6,8 +6,8 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/fabianmerino/sparkplug-go/config-server/internal/application"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
-	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/core/config"
 	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"github.com/stretchr/testify/assert"

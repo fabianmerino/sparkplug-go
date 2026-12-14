@@ -18,6 +18,11 @@ type edgeNodeService struct {
 }
 
 // NewEdgeNodeService crea un nuevo servicio de Edge Node
+//
+// Deprecated: the Edge Node uses
+// github.com/fabianmerino/sparkplug-go/edge/application/session, which
+// guarantees NBIRTH/DBIRTH before any DDATA. This service is kept for
+// compatibility and will be removed in a future core release.
 func NewEdgeNodeService(
 	edgeNodeClient ports.EdgeNodeService,
 	nodeRepo ports.NodeRepository,

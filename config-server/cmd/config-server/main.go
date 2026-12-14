@@ -8,8 +8,8 @@ import (
 	"time"
 
 	restgofr "github.com/fabianmerino/sparkplug-go/config-server/internal/adapters/primary/rest/gofr"
+	"github.com/fabianmerino/sparkplug-go/config-server/internal/application"
 	"github.com/fabianmerino/sparkplug-go/core/adapters/secondary/storage"
-	"github.com/fabianmerino/sparkplug-go/core/application"
 	"github.com/fabianmerino/sparkplug-go/core/config"
 	"gofr.dev/pkg/gofr"
 	"gofr.dev/pkg/gofr/http/response"

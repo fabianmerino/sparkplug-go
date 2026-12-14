@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/fabianmerino/sparkplug-go/core/application"
+	"github.com/fabianmerino/sparkplug-go/config-server/internal/application"
 	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"gofr.dev/pkg/gofr"
 )

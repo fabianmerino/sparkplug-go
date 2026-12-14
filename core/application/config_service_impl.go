@@ -53,6 +53,11 @@ type ConfigReloader interface {
 }
 
 // NewConfigService creates a new ConfigService
+//
+// Deprecated: the configuration server owns its use cases in
+// github.com/fabianmerino/sparkplug-go/config-server/internal/application.
+// This copy is kept frozen for compatibility and will be removed in a
+// future core release.
 func NewConfigService(configRepo ports.ConfigRepository, reloader ConfigReloader) ConfigService {
 	return &ConfigServiceImpl{
 		configRepo: configRepo,
