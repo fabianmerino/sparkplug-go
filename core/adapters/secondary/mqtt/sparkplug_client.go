@@ -200,7 +200,11 @@ func (c *SparkplugClient) Connect() error {
 	if err != nil {
 		return fmt.Errorf("failed to create connection manager: %w", err)
 	}
-	c.cm = cm
+	c.mu.Lock()
+	if c.cm == nil { // onConnectionUp may already have set it
+		c.cm = cm
+	}
+	c.mu.Unlock()
 
 	log.Printf("MQTT connection manager initiated for %s, connecting...", c.clientID)
 	return nil
@@ -229,7 +233,8 @@ func (c *SparkplugClient) buildConnectPacket(cp *paho.Connect, _ *url.URL) (*pah
 
 // Disconnect publishes the STATE death certificate and disconnects.
 func (c *SparkplugClient) Disconnect() error {
-	if c.cm == nil {
+	cm := c.connMgr()
+	if cm == nil {
 		return nil
 	}
 
@@ -245,12 +250,14 @@ func (c *SparkplugClient) Disconnect() error {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
-	if err := c.cm.Disconnect(shutdownCtx); err != nil {
+	if err := cm.Disconnect(shutdownCtx); err != nil {
 		log.Printf("Error disconnecting connection manager: %v", err)
 	}
 	c.cancel()
 
+	c.mu.Lock()
 	c.cm = nil
+	c.mu.Unlock()
 	log.Printf("Disconnected MQTT client for %s", c.clientID)
 	return nil
 }
@@ -259,6 +266,7 @@ func (c *SparkplugClient) Disconnect() error {
 // STATE birth are renewed each time (the session is clean).
 func (c *SparkplugClient) onConnectionUp(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 	c.mu.Lock()
+	c.cm = cm // Connect may not have stored it yet
 	c.online = true
 	ts := c.stateTS
 	c.mu.Unlock()
@@ -304,10 +312,15 @@ func (c *SparkplugClient) publishStateMessage(online bool, timestamp int64) {
 		return
 	}
 
+	cm := c.connMgr()
+	if cm == nil {
+		log.Printf("Error publishing STATE to %s: not connected", c.stateTopic())
+		return
+	}
 	pubCtx, pubCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer pubCancel()
 
-	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
+	pr, err := cm.Publish(pubCtx, &paho.Publish{
 		Topic:   c.stateTopic(),
 		Payload: statePayloadBytes,
 		QoS:     1,
@@ -488,7 +501,8 @@ func (c *SparkplugClient) HandleMetricUpdate(groupID, nodeID, deviceID, name str
 
 // SendNodeCommand sends a command to a node using the connection manager
 func (c *SparkplugClient) SendNodeCommand(groupID, nodeID string, metrics []ports.MetricPayload) error {
-	if c.cm == nil {
+	cm := c.connMgr()
+	if cm == nil {
 		return fmt.Errorf("MQTT client is not connected")
 	}
 
@@ -515,7 +529,7 @@ func (c *SparkplugClient) SendNodeCommand(groupID, nodeID string, metrics []port
 
 	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer pubCancel()
-	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
+	pr, err := cm.Publish(pubCtx, &paho.Publish{
 		Topic:   topic,
 		Payload: payloadBytes,
 		QoS:     c.qos,
@@ -538,7 +552,8 @@ func (c *SparkplugClient) SendNodeCommand(groupID, nodeID string, metrics []port
 
 // SendDeviceCommand sends a command to a device using the connection manager
 func (c *SparkplugClient) SendDeviceCommand(groupID, nodeID, deviceID string, metrics []ports.MetricPayload) error {
-	if c.cm == nil {
+	cm := c.connMgr()
+	if cm == nil {
 		return fmt.Errorf("MQTT client is not connected")
 	}
 
@@ -574,7 +589,7 @@ func (c *SparkplugClient) SendDeviceCommand(groupID, nodeID, deviceID string, me
 
 	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer pubCancel()
-	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
+	pr, err := cm.Publish(pubCtx, &paho.Publish{
 		Topic:   topic,
 		Payload: payloadBytes,
 		QoS:     c.qos,
@@ -596,7 +611,8 @@ func (c *SparkplugClient) SendDeviceCommand(groupID, nodeID, deviceID string, me
 
 // SendDeviceRebirthCommand sends a rebirth command to a device using the connection manager
 func (c *SparkplugClient) SendDeviceRebirthCommand(groupID, nodeID, deviceID string) error {
-	if c.cm == nil {
+	cm := c.connMgr()
+	if cm == nil {
 		return fmt.Errorf("MQTT client is not connected")
 	}
 
@@ -626,7 +642,7 @@ func (c *SparkplugClient) SendDeviceRebirthCommand(groupID, nodeID, deviceID str
 	}
 	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer pubCancel()
-	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
+	pr, err := cm.Publish(pubCtx, &paho.Publish{
 		Topic:   topic,
 		Payload: payloadBytes,
 		QoS:     c.qos,
@@ -647,7 +663,8 @@ func (c *SparkplugClient) SendDeviceRebirthCommand(groupID, nodeID, deviceID str
 
 // SendNodeRebirthCommand sends a rebirth command to a node using the connection manager
 func (c *SparkplugClient) SendNodeRebirthCommand(groupID, nodeID string) error {
-	if c.cm == nil {
+	cm := c.connMgr()
+	if cm == nil {
 		return fmt.Errorf("MQTT client is not connected")
 	}
 
@@ -672,7 +689,7 @@ func (c *SparkplugClient) SendNodeRebirthCommand(groupID, nodeID string) error {
 	}
 	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
 	defer pubCancel()
-	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
+	pr, err := cm.Publish(pubCtx, &paho.Publish{
 		Topic:   topic,
 		Payload: payloadBytes,
 		QoS:     c.qos,
@@ -689,4 +706,12 @@ func (c *SparkplugClient) SendNodeRebirthCommand(groupID, nodeID string) error {
 	log.Printf("Sent rebirth command to node %s/%s using protobuf", groupID, nodeID)
 	c.metricsPublisher.PublishCommandResult(true, fmt.Sprintf("Rebirth command sent successfully to node %s/%s", groupID, nodeID))
 	return nil
+}
+
+// connMgr returns the connection manager. It is set by Connect or by the
+// first onConnectionUp, whichever runs first, and cleared by Disconnect.
+func (c *SparkplugClient) connMgr() *autopaho.ConnectionManager {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cm
 }

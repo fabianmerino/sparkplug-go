@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/fabianmerino/sparkplug-go/core/domain"
+	"github.com/fabianmerino/sparkplug-go/core/ports"
 	"github.com/fabianmerino/sparkplug-go/core/shared/mqtt/protobuf"
 )
 
@@ -247,6 +248,13 @@ func (c *SparkplugClient) applyMetrics(key nodeKey, sess *nodeSession, msg inbou
 			if !metric.ApplySample(dm.Value, ts) {
 				continue // older than what we have (late or historical)
 			}
+		}
+		if birth {
+			var props ports.MetricProperties
+			if dm.Properties != nil {
+				props = *dm.Properties
+			}
+			metric.Writable, metric.Unit, metric.Description = props.Writable, props.Unit, props.Description
 		}
 		if err := c.metricRepository.Save(metric); err != nil {
 			log.Printf("Host: saving metric %s: %v", name, err)

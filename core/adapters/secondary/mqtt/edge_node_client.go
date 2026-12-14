@@ -214,7 +214,11 @@ func (c *EdgeNodeClient) Connect() error {
 	if err != nil {
 		return fmt.Errorf("failed to create connection manager: %w", err)
 	}
-	c.cm = cm
+	c.mu.Lock()
+	if c.cm == nil { // onConnectionUp may already have set it
+		c.cm = cm
+	}
+	c.mu.Unlock()
 
 	log.Printf("MQTT Edge Node connection manager initiated for %s, connecting...", c.clientID)
 	return nil
@@ -245,7 +249,8 @@ func (c *EdgeNodeClient) buildConnectPacket(cp *paho.Connect, _ *url.URL) (*paho
 
 // Disconnect publishes a graceful NDEATH and closes the connection.
 func (c *EdgeNodeClient) Disconnect() error {
-	if c.cm == nil {
+	cm := c.connMgr()
+	if cm == nil {
 		return nil
 	}
 
@@ -257,7 +262,7 @@ func (c *EdgeNodeClient) Disconnect() error {
 
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
-	if err := c.cm.Disconnect(shutdownCtx); err != nil {
+	if err := cm.Disconnect(shutdownCtx); err != nil {
 		log.Printf("Error disconnecting connection manager: %v", err)
 	}
 	c.cancel()
@@ -272,6 +277,7 @@ func (c *EdgeNodeClient) Disconnect() error {
 
 func (c *EdgeNodeClient) onConnectionUp(cm *autopaho.ConnectionManager, _ *paho.Connack) {
 	c.mu.Lock()
+	c.cm = cm // Connect may not have stored it yet
 	c.online = true
 	bdSeq := c.bdSeq
 	c.mu.Unlock()
@@ -595,7 +601,7 @@ func (c *EdgeNodeClient) publish(topic string, metrics []ports.MetricPayload, mo
 	c.pubMu.Lock()
 	defer c.pubMu.Unlock()
 
-	if c.cm == nil || !c.IsOnline() {
+	if c.connMgr() == nil || !c.IsOnline() {
 		return ErrNotConnected
 	}
 
@@ -627,12 +633,13 @@ func (c *EdgeNodeClient) publish(topic string, metrics []ports.MetricPayload, mo
 }
 
 func (c *EdgeNodeClient) publishRaw(topic string, payload []byte) error {
-	if c.cm == nil {
+	cm := c.connMgr()
+	if cm == nil {
 		return ErrNotConnected
 	}
 	ctx, cancel := context.WithTimeout(c.ctx, publishTimeout)
 	defer cancel()
-	pr, err := c.cm.Publish(ctx, &paho.Publish{
+	pr, err := cm.Publish(ctx, &paho.Publish{
 		Topic:   topic,
 		Payload: payload,
 		QoS:     c.qos,
@@ -675,3 +682,11 @@ func (c *EdgeNodeClient) topic(msgType MessageType, deviceID string) string {
 func (c *EdgeNodeClient) ncmdTopic() string { return c.topic(NCMD, "") }
 
 func (c *EdgeNodeClient) dcmdTopic(deviceID string) string { return c.topic(DCMD, deviceID) }
+
+// connMgr returns the connection manager. It is set by Connect or by the
+// first onConnectionUp, whichever runs first, and cleared by Disconnect.
+func (c *EdgeNodeClient) connMgr() *autopaho.ConnectionManager {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.cm
+}

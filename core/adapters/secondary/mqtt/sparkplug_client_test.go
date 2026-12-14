@@ -351,3 +351,25 @@ func TestHost_GracefulDisconnectPublishesMatchingStateDeath(t *testing.T) {
 		return len(s) == 1 && s[0].Timestamp == ts
 	})
 }
+
+func TestHost_BirthPropertiesSetMetricMetadata(t *testing.T) {
+	f := startHost(t)
+	f.birth(t, "G1", "E5", 0)
+	f.publish(t, "spBv1.0/G1/DBIRTH/E5/dev1", u64(1),
+		ports.MetricPayload{Name: "setpoint", DataType: "Int16", Value: int16(10),
+			Properties: &ports.MetricProperties{Writable: true, Unit: "bar", Description: "Pressure SP"}},
+		ports.MetricPayload{Name: "temp", DataType: "Float", Value: float32(1)},
+	)
+	m := f.waitMetric(t, "G1", "E5", "dev1", "setpoint", func(m *domain.Metric) bool { return m.Writable })
+	assert.Equal(t, "bar", m.Unit)
+	assert.Equal(t, "Pressure SP", m.Description)
+	temp := f.waitMetric(t, "G1", "E5", "dev1", "temp", func(*domain.Metric) bool { return true })
+	assert.False(t, temp.Writable)
+
+	// Data keeps the metadata; a new birth without properties clears it.
+	f.publish(t, "spBv1.0/G1/DDATA/E5/dev1", u64(2), ports.MetricPayload{Name: "setpoint", DataType: "Int16", Value: int16(11)})
+	m = f.waitMetric(t, "G1", "E5", "dev1", "setpoint", func(m *domain.Metric) bool { return m.Value == 11 })
+	assert.True(t, m.Writable)
+	f.publish(t, "spBv1.0/G1/DBIRTH/E5/dev1", u64(3), ports.MetricPayload{Name: "setpoint", DataType: "Int16", Value: int16(12)})
+	f.waitMetric(t, "G1", "E5", "dev1", "setpoint", func(m *domain.Metric) bool { return m.Value == 12 && !m.Writable })
+}

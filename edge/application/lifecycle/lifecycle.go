@@ -51,6 +51,14 @@ type driverState struct {
 	lastErr    string
 	published  bool
 	started    bool
+
+	// Configuration file as last applied (see remote.go).
+	content  string
+	hash     string
+	lastHash string // hash last published
+	lastRev  int64
+	result   string // outcome of the last configuration change
+	revision int64  // configuration changes attempted
 }
 
 // Manager is safe for concurrent use; reloads are serialized.
@@ -60,6 +68,7 @@ type Manager struct {
 	mu      sync.Mutex
 	drivers []*driverState
 	closed  bool
+	remote  RemoteMode
 }
 
 // New creates a manager for the given drivers.
@@ -108,6 +117,9 @@ func devicesOf(d ports.IndustrialDriver) []session.Device {
 func (m *Manager) Apply() error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	for _, st := range m.drivers {
+		st.content, st.hash = readConfig(st.path)
+	}
 	if err := m.inv.SetInventory(m.inventoryLocked()); err != nil {
 		return err
 	}
@@ -145,12 +157,42 @@ func (m *Manager) reload(configPath string) error {
 		return fmt.Errorf("no driver uses %s", abs)
 	}
 
+	content, hash := readConfig(abs)
+	if hash != "" && unchanged(targets, hash) {
+		// Our own write (remote configuration) or a touch: nothing to apply.
+		log.Printf("Lifecycle: %s unchanged, reload skipped", abs)
+		return nil
+	}
+	return m.reloadTargetsLocked(targets, abs, content, hash)
+}
+
+// unchanged reports whether every driver of a file already runs the
+// content with that hash, healthy. After a failed reload or a failed
+// rollback the same content is applied again.
+func unchanged(targets []*driverState, hash string) bool {
+	for _, st := range targets {
+		if st.hash != hash || st.lastError != "" {
+			return false
+		}
+	}
+	return true
+}
+
+func (m *Manager) reloadTargetsLocked(targets []*driverState, abs, content, hash string) error {
+	errs := m.applyLocked(targets, abs, content, hash)
+	return m.finishReloadLocked(errs)
+}
+
+// applyLocked reloads every target from abs and records the outcome.
+func (m *Manager) applyLocked(targets []*driverState, abs, content, hash string) []error {
 	var errs []error
 	for _, st := range targets {
 		name := st.driver.Name()
+		st.revision++
 		log.Printf("Lifecycle: reloading driver %s from %s", name, abs)
 		if err := st.driver.ReloadConfig(abs); err != nil {
 			st.lastError = err.Error()
+			st.result = "rejected: " + err.Error()
 			switch {
 			case errors.Is(err, drivers.ErrRollbackFailed):
 				errs = append(errs, fmt.Errorf("driver %s degraded: %w", name, err))
@@ -162,9 +204,14 @@ func (m *Manager) reload(configPath string) error {
 			continue
 		}
 		st.lastError = ""
+		st.result = "applied"
+		st.content, st.hash = content, hash
 		log.Printf("Lifecycle: driver %s reloaded", name)
 	}
+	return errs
+}
 
+func (m *Manager) finishReloadLocked(errs []error) error {
 	if err := m.syncInventoryLocked(); err != nil {
 		errs = append(errs, err)
 	}
@@ -228,7 +275,9 @@ func (m *Manager) publishStatusLocked(force bool) error {
 	var metrics []ports.MetricPayload
 	for _, st := range m.drivers {
 		status, connected := statusOf(st)
-		if !force && st.published && status == st.lastStatus && connected == st.lastConn && st.lastError == st.lastErr {
+		configChanged := m.remote != RemoteOff && (st.hash != st.lastHash || st.revision != st.lastRev)
+		if !force && st.published && status == st.lastStatus && connected == st.lastConn &&
+			st.lastError == st.lastErr && !configChanged {
 			continue
 		}
 		prefix := "Drivers/" + st.driver.Name() + "/"
@@ -238,6 +287,10 @@ func (m *Manager) publishStatusLocked(force bool) error {
 			ports.MetricPayload{Name: prefix + "Connected", DataType: string(domain.MetricDataTypeBoolean), Value: connected},
 			ports.MetricPayload{Name: prefix + "LastError", DataType: string(domain.MetricDataTypeString), Value: st.lastError},
 		)
+		if m.remote != RemoteOff {
+			metrics = append(metrics, m.configMetrics(st)...)
+			st.lastHash, st.lastRev = st.hash, st.revision
+		}
 		st.lastStatus, st.lastConn, st.lastErr, st.published = status, connected, st.lastError, true
 	}
 	if len(metrics) == 0 {

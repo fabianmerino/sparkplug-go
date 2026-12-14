@@ -72,6 +72,98 @@ jobs:
       - name: test drivers and application
         run: go test ./adapters/... ./application/...
 
+  history-timescale:
+    name: History on TimescaleDB
+    runs-on: ubuntu-latest
+    services:
+      db:
+        image: timescale/timescaledb:latest-pg17
+        env:
+          POSTGRES_PASSWORD: sparkplug
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    env:
+      SPARKPLUG_TEST_POSTGRES_URL: postgres://postgres:sparkplug@localhost:5432/postgres
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: host/go.mod
+          cache-dependency-path: host/go.sum
+      - run: go test -race -v ./adapters/secondary/timescalestore/
+        working-directory: host
+
+  web:
+    name: Web console
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - run: pnpm install --frozen-lockfile
+      - name: API types match openapi.yaml
+        run: |
+          pnpm gen:api
+          git diff --exit-code -- src/api/schema.d.ts
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm test
+      - run: pnpm build
+
+  e2e:
+    name: Web console end to end
+    runs-on: ubuntu-latest
+    needs: web
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: web/package.json
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+          cache-dependency-path: web/pnpm-lock.yaml
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "pymodbus>=3.6,<3.9"
+      - name: build (console embedded)
+        run: make build-web build-host build-edge build-config-server
+      - run: pnpm exec playwright install --with-deps chromium
+        working-directory: web
+      - name: start broker, simulator, Edge Node and Primary Host
+        run: |
+          docker run -d --name broker -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+          test/e2e/stack.sh start
+      - run: pnpm e2e
+        working-directory: web
+      - if: failure()
+        name: stack logs
+        run: tail -n 100 "$(cat build/e2e-stack)"/*.log
+      - if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-report
+          path: web/playwright-report
+      - if: always()
+        run: test/e2e/stack.sh stop
+
   docker:
     name: Primary Host image
     runs-on: ubuntu-latest
@@ -86,15 +178,16 @@ jobs:
           docker run -d --name broker --network sp eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
           docker run -d --name host --network sp -p 8080:8080 \
             -e SPARKPLUG_MQTT_BROKER_URL=tcp://broker:1883 \
-            -e SPARKPLUG_HOST_APP_ID=ci-host sparkplug-host:ci
-      - name: host answers the node listing
+            -e SPARKPLUG_HOST_APP_ID=ci-host \
+            -e SPARKPLUG_AUTH_ADMIN_PASSWORD=ci-admin-pass sparkplug-host:ci
+      - name: host answers the node listing (authenticated)
         run: |
           for i in $(seq 1 30); do
-            if curl -fsS http://localhost:8080/api/nodes; then exit 0; fi
+            if curl -fsS -u admin:ci-admin-pass http://localhost:8080/api/nodes; then break; fi
+            if [ "$i" = 30 ]; then docker logs host; exit 1; fi
             sleep 1
           done
-          docker logs host
-          exit 1
+          test "$(curl -s -o /dev/null -w '%{http_code}' http://localhost:8080/api/nodes)" = 401
       - name: environment override took effect
         run: docker logs host 2>&1 | grep -q "spBv1.0/STATE/ci-host"
       - if: always()

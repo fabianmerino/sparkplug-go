@@ -88,6 +88,9 @@ func EncodeMetric(mp ports.MetricPayload, sentMillis uint64) (*Payload_Metric, e
 	if mp.IsHistorical {
 		pm.IsHistorical = proto.Bool(true)
 	}
+	if mp.Properties != nil {
+		pm.Properties = encodeProperties(*mp.Properties)
+	}
 
 	if mp.Value == nil {
 		pm.IsNull = proto.Bool(true)
@@ -176,6 +179,9 @@ type DecodedMetric struct {
 	IsHistorical bool
 	IsTransient  bool
 	IsNull       bool
+	// Properties holds the known PropertySet keys; nil when the metric has
+	// no PropertySet (always the case outside births).
+	Properties *ports.MetricProperties
 }
 
 // DecodeMetrics converts every metric in p. Metrics whose type is not
@@ -198,6 +204,7 @@ func DecodeMetrics(p *Payload) []DecodedMetric {
 			a := pm.GetAlias()
 			dm.Alias = &a
 		}
+		dm.Properties = decodeProperties(pm.GetProperties())
 		dm.DataType, dm.Value = decodeValue(pm)
 		if dm.IsNull {
 			dm.Value = nil
@@ -216,6 +223,7 @@ func (d DecodedMetric) ToMetricPayload() ports.MetricPayload {
 		Value:        d.Value,
 		Timestamp:    d.Timestamp,
 		IsHistorical: d.IsHistorical,
+		Properties:   d.Properties,
 	}
 }
 
@@ -485,4 +493,51 @@ func toDateTimeMillis(v any) (uint64, error) {
 		return uint64(t.UnixMilli()), nil
 	}
 	return toUint64(v)
+}
+
+// Property keys of the metric PropertySet. "engUnit" follows the convention
+// most Sparkplug tools use for engineering units.
+const (
+	PropertyWritable    = "writable"
+	PropertyEngUnit     = "engUnit"
+	PropertyDescription = "description"
+)
+
+func encodeProperties(p ports.MetricProperties) *Payload_PropertySet {
+	ps := &Payload_PropertySet{}
+	add := func(key string, dt DataType, v isPayload_PropertyValue_Value) {
+		ps.Keys = append(ps.Keys, key)
+		ps.Values = append(ps.Values, &Payload_PropertyValue{Type: proto.Uint32(uint32(dt)), Value: v})
+	}
+	add(PropertyWritable, DataType_Boolean, &Payload_PropertyValue_BooleanValue{BooleanValue: p.Writable})
+	if p.Unit != "" {
+		add(PropertyEngUnit, DataType_String, &Payload_PropertyValue_StringValue{StringValue: p.Unit})
+	}
+	if p.Description != "" {
+		add(PropertyDescription, DataType_String, &Payload_PropertyValue_StringValue{StringValue: p.Description})
+	}
+	return ps
+}
+
+func decodeProperties(ps *Payload_PropertySet) *ports.MetricProperties {
+	if ps == nil {
+		return nil
+	}
+	var out ports.MetricProperties
+	values := ps.GetValues()
+	for i, key := range ps.GetKeys() {
+		if i >= len(values) || values[i].GetIsNull() {
+			continue
+		}
+		v := values[i]
+		switch key {
+		case PropertyWritable:
+			out.Writable = v.GetBooleanValue()
+		case PropertyEngUnit:
+			out.Unit = v.GetStringValue()
+		case PropertyDescription:
+			out.Description = v.GetStringValue()
+		}
+	}
+	return &out
 }

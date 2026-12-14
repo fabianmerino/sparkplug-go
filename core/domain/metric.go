@@ -49,6 +49,11 @@ type Metric struct {
 	Value     any            `json:"value"`
 	Timestamp time.Time      `json:"timestamp"`
 	Quality   MetricQuality  `json:"quality"` // Added Quality field
+	// Writable, Unit and Description are the metadata the last birth
+	// declared for the metric (Sparkplug PropertySet).
+	Writable    bool   `json:"writable"`
+	Unit        string `json:"unit,omitempty"`
+	Description string `json:"description,omitempty"`
 }
 
 // NewMetric creates a new Metric

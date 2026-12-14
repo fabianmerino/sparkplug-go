@@ -1,5 +1,15 @@
 # Primary Host image. Built in isolation (GOWORK=off): the host module is
 # compiled against the core version pinned in host/go.mod, as in a release.
+# The web console is built first and embedded in the binary.
+FROM node:22-alpine AS web
+
+WORKDIR /web
+RUN corepack enable
+COPY web/package.json web/pnpm-lock.yaml ./
+RUN pnpm install --frozen-lockfile
+COPY web ./
+RUN pnpm build
+
 FROM golang:1.26-alpine AS builder
 
 WORKDIR /src
@@ -11,6 +21,7 @@ RUN GOWORK=off go mod download
 WORKDIR /src
 COPY core ./core
 COPY host ./host
+COPY --from=web /web/dist/ ./host/adapters/primary/web/dist/
 WORKDIR /src/host
 RUN CGO_ENABLED=0 GOOS=linux GOWORK=off go build -trimpath -tags timetzdata -ldflags "-s -w" -o /out/sparkplug-host ./cmd/sparkplug-host
 

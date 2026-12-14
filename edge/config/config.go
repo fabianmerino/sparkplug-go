@@ -19,8 +19,12 @@ type Config struct {
 
 // EdgeNodeConfig holds configuration for Edge Node operation
 type EdgeNodeConfig struct {
-	Enabled      bool               `mapstructure:"enabled" validate:"required"`
-	HotReload    bool               `mapstructure:"hot_reload"`
+	Enabled   bool `mapstructure:"enabled"`
+	HotReload bool `mapstructure:"hot_reload"`
+	// RemoteConfig publishes the driver files as node metrics so a Primary
+	// Host can show them ("read") or also replace them by NCMD ("write").
+	// Default "off": the files can hold credentials.
+	RemoteConfig string             `mapstructure:"remote_config" validate:"omitempty,oneof=off read write"`
 	Drivers      []DriverEntry      `mapstructure:"drivers" validate:"dive"`
 	StoreForward StoreForwardConfig `mapstructure:"store_forward"`
 }
@@ -48,6 +52,8 @@ func LoadEdgeNodeConfig() (*Config, error) {
 	if err := coreconfig.ReadViperConfig(); err != nil {
 		return nil, err
 	}
+
+	_ = viper.BindEnv("edge_node.remote_config", "SPARKPLUG_EDGE_NODE_REMOTE_CONFIG")
 
 	full := &Config{}
 	if err := viper.Unmarshal(full); err != nil {
