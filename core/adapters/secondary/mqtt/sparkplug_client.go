@@ -33,6 +33,8 @@ const (
 	DDEATH MessageType = "DDEATH"
 	// DDATA is Device DATA
 	DDATA MessageType = "DDATA"
+	// NDATA is Node DATA
+	NDATA MessageType = "NDATA"
 	// NCMD is Node Command
 	NCMD MessageType = "NCMD"
 	// DCMD is Device Command

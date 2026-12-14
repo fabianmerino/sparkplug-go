@@ -1,6 +1,7 @@
 package domain
 
 import (
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -13,20 +14,23 @@ type MetricDataType string
 type MetricQuality string
 
 const (
-	MetricDataTypeInt8    MetricDataType = "Int8"
-	MetricDataTypeInt16   MetricDataType = "Int16"
-	MetricDataTypeInt32   MetricDataType = "Int32"
-	MetricDataTypeInt64   MetricDataType = "Int64"
-	MetricDataTypeUInt8   MetricDataType = "UInt8"
-	MetricDataTypeUInt16  MetricDataType = "UInt16"
-	MetricDataTypeUInt32  MetricDataType = "UInt32"
-	MetricDataTypeUInt64  MetricDataType = "UInt64"
-	MetricDataTypeFloat   MetricDataType = "Float"
-	MetricDataTypeDouble  MetricDataType = "Double"
-	MetricDataTypeBoolean MetricDataType = "Boolean"
-	MetricDataTypeString  MetricDataType = "String"
-	MetricDataTypeBytes   MetricDataType = "Bytes"
-	MetricDataTypeUnknown MetricDataType = "Unknown"
+	MetricDataTypeInt8     MetricDataType = "Int8"
+	MetricDataTypeInt16    MetricDataType = "Int16"
+	MetricDataTypeInt32    MetricDataType = "Int32"
+	MetricDataTypeInt64    MetricDataType = "Int64"
+	MetricDataTypeUInt8    MetricDataType = "UInt8"
+	MetricDataTypeUInt16   MetricDataType = "UInt16"
+	MetricDataTypeUInt32   MetricDataType = "UInt32"
+	MetricDataTypeUInt64   MetricDataType = "UInt64"
+	MetricDataTypeFloat    MetricDataType = "Float"
+	MetricDataTypeDouble   MetricDataType = "Double"
+	MetricDataTypeBoolean  MetricDataType = "Boolean"
+	MetricDataTypeString   MetricDataType = "String"
+	MetricDataTypeBytes    MetricDataType = "Bytes"
+	MetricDataTypeDateTime MetricDataType = "DateTime"
+	MetricDataTypeText     MetricDataType = "Text"
+	MetricDataTypeUUID     MetricDataType = "UUID"
+	MetricDataTypeUnknown  MetricDataType = "Unknown"
 
 	// Metric Quality Constants
 	MetricQualityGood  MetricQuality = "GOOD"
@@ -74,4 +78,46 @@ func (m *Metric) UpdateQuality(quality MetricQuality) {
 	m.Quality = quality
 	// Optionally update timestamp when quality changes?
 	// m.Timestamp = time.Now()
+}
+
+// ParseMetricDataType maps the data type names used across drivers, config
+// files and wire formats (e.g. "INT16", "float32", "BOOL8", "Int16") to the
+// canonical Sparkplug B data type. Unknown names map to MetricDataTypeUnknown.
+func ParseMetricDataType(name string) MetricDataType {
+	switch strings.ToUpper(strings.TrimSpace(name)) {
+	case "INT8", "SINT":
+		return MetricDataTypeInt8
+	case "INT16", "INT", "SHORT":
+		return MetricDataTypeInt16
+	case "INT32", "DINT", "INTEGER":
+		return MetricDataTypeInt32
+	case "INT64", "LINT", "LONG":
+		return MetricDataTypeInt64
+	case "UINT8", "BYTE", "USINT":
+		return MetricDataTypeUInt8
+	case "UINT16", "WORD", "UINT":
+		return MetricDataTypeUInt16
+	case "UINT32", "DWORD", "UDINT":
+		return MetricDataTypeUInt32
+	case "UINT64", "LWORD", "ULINT":
+		return MetricDataTypeUInt64
+	case "FLOAT", "FLOAT32", "FLOAT32-IEEE", "REAL", "FIXED", "UFIXED":
+		return MetricDataTypeFloat
+	case "DOUBLE", "FLOAT64", "LREAL":
+		return MetricDataTypeDouble
+	case "BOOLEAN", "BOOL", "BOOL8", "BIT":
+		return MetricDataTypeBoolean
+	case "STRING":
+		return MetricDataTypeString
+	case "TEXT":
+		return MetricDataTypeText
+	case "UUID":
+		return MetricDataTypeUUID
+	case "DATETIME":
+		return MetricDataTypeDateTime
+	case "BYTES", "BYTESTRING", "BYTEARRAY":
+		return MetricDataTypeBytes
+	default:
+		return MetricDataTypeUnknown
+	}
 }

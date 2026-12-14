@@ -4,12 +4,23 @@ import (
 	"github.com/fabianmerino/sparkplug-go/core/domain"
 )
 
-// MetricPayload represents a metric in the MQTT payload
+// MetricPayload represents a metric in the MQTT payload.
+//
+// Timestamp is the capture time in milliseconds since the Unix epoch; zero
+// means "unknown" (the encoder then uses the send time for live data and
+// omits it for historical data). A nil Value is encoded as a Sparkplug null
+// (is_null) with the declared DataType.
 type MetricPayload struct {
 	Name      string `json:"name"`
 	DataType  string `json:"dataType"`
 	Value     any    `json:"value"`
 	Timestamp int64  `json:"timestamp"`
+	// Alias is the Sparkplug metric alias, when one was declared in a birth.
+	Alias *uint64 `json:"alias,omitempty"`
+	// IsHistorical marks a sample that was captured earlier and is being
+	// replayed (e.g. store & forward); consumers must not treat it as the
+	// current value.
+	IsHistorical bool `json:"isHistorical,omitempty"`
 }
 
 // SparkplugService defines the interface for Sparkplug operations
