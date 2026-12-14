@@ -19,7 +19,7 @@ type Config struct {
 
 // EdgeNodeConfig holds configuration for Edge Node operation
 type EdgeNodeConfig struct {
-	Enabled      bool               `mapstructure:"enabled" validate:"required"`
+	Enabled      bool               `mapstructure:"enabled"`
 	HotReload    bool               `mapstructure:"hot_reload"`
 	Drivers      []DriverEntry      `mapstructure:"drivers" validate:"dive"`
 	StoreForward StoreForwardConfig `mapstructure:"store_forward"`

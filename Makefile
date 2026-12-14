@@ -11,9 +11,11 @@ DATA_DIR  ?= data
 MODULES   := core host edge config-server
 LDFLAGS   := -ldflags "-s -w"
 IMAGE     ?= sparkplug-host:latest
+WEB_DIST  := host/adapters/primary/web/dist
 
 .PHONY: all build build-host build-edge build-config-server run run-edge run-config-server \
-        test test-race verify fmt fmt-check vet deps tidy clean install docker-build docker-run
+        test test-race verify fmt fmt-check vet deps tidy clean install docker-build docker-run \
+        build-web web-dev web-check
 
 all: build
 
@@ -30,6 +32,22 @@ build-edge:
 build-config-server:
 	@mkdir -p $(BUILD_DIR)
 	cd config-server && $(GO) build $(LDFLAGS) -o ../$(BUILD_DIR)/config-server ./cmd/config-server
+
+# Web console (web/, pnpm). build-web compiles the SPA and copies it into the
+# host's embed directory; build-host then serves it from the binary. Without
+# it the host serves the API and a placeholder page. Build with -tags noweb
+# to leave the console out entirely.
+build-web:
+	cd web && pnpm install --frozen-lockfile && pnpm build
+	find $(WEB_DIST) -mindepth 1 ! -name README.md -delete
+	cp -R web/dist/. $(WEB_DIST)/
+
+# Vite dev server on :5173, proxying /api and /ws to a host on :8080.
+web-dev:
+	cd web && pnpm dev
+
+web-check:
+	cd web && pnpm lint && pnpm typecheck && pnpm test
 
 # The binaries read config/config.yaml from the working directory (copy
 # config/config.example.yaml) or the file named by SPARKPLUG_CONFIG_FILE.

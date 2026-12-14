@@ -4,3 +4,7 @@ tmp
 data
 **/*.db
 config/config.yaml
+web/node_modules
+web/dist
+web/test-results
+web/playwright-report
