@@ -1,133 +1,201 @@
 package drivers
 
 import (
-	"context"
+	"fmt"
 	"log"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/core/ports"
 	"github.com/fsnotify/fsnotify"
 )
 
-// ConfigWatcher monitors configuration files for changes and triggers hot-reload
+// ChangeFunc is called with the absolute path of a configuration file that
+// changed. Calls are sequential, never concurrent.
+type ChangeFunc func(configPath string)
+
+// ConfigWatcher reports changes of configuration files.
+//
+// It watches the directories that contain the files rather than the files
+// themselves: editors and tools that save atomically (write a temporary
+// file, then rename it over the original) replace the inode, which ends a
+// watch placed on the file. Kubernetes ConfigMap volumes, which swap a
+// "..data" symlink, are handled too. Bursts of events for one file are
+// debounced into a single notification.
 type ConfigWatcher struct {
-	watcher       *fsnotify.Watcher
-	drivers       map[string]ports.IndustrialDriver // configPath -> driver
-	mu            sync.RWMutex
-	ctx           context.Context
-	cancel        context.CancelFunc
-	debounceDelay time.Duration
+	watcher  *fsnotify.Watcher
+	onChange ChangeFunc
+	debounce time.Duration
+
+	mu      sync.Mutex
+	files   map[string]bool // absolute paths of watched files
+	dirs    map[string]bool
+	timers  map[string]*time.Timer
+	stopped bool
+
+	pending chan string
+	done    chan struct{}
+	wg      sync.WaitGroup
 }
 
-// NewConfigWatcher creates a new configuration watcher
-func NewConfigWatcher() (*ConfigWatcher, error) {
+// NewConfigWatcher creates a watcher that calls onChange after debounce
+// without further events for a file (500ms when debounce <= 0).
+func NewConfigWatcher(onChange ChangeFunc, debounce time.Duration) (*ConfigWatcher, error) {
+	if onChange == nil {
+		return nil, fmt.Errorf("onChange is required")
+	}
+	if debounce <= 0 {
+		debounce = 500 * time.Millisecond
+	}
 	watcher, err := fsnotify.NewWatcher()
 	if err != nil {
 		return nil, err
 	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-
 	return &ConfigWatcher{
-		watcher:       watcher,
-		drivers:       make(map[string]ports.IndustrialDriver),
-		ctx:           ctx,
-		cancel:        cancel,
-		debounceDelay: 500 * time.Millisecond, // Debounce to avoid multiple reloads
+		watcher:  watcher,
+		onChange: onChange,
+		debounce: debounce,
+		files:    make(map[string]bool),
+		dirs:     make(map[string]bool),
+		timers:   make(map[string]*time.Timer),
+		pending:  make(chan string, 64),
+		done:     make(chan struct{}),
 	}, nil
 }
 
-// AddDriver registers a driver and its config file for watching
-func (w *ConfigWatcher) AddDriver(configPath string, driver ports.IndustrialDriver) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	absPath, err := filepath.Abs(configPath)
+// Watch adds a configuration file. The file's directory must exist.
+func (w *ConfigWatcher) Watch(configPath string) error {
+	abs, err := filepath.Abs(configPath)
 	if err != nil {
 		return err
 	}
+	dir := filepath.Dir(abs)
 
-	w.drivers[absPath] = driver
-
-	if err := w.watcher.Add(absPath); err != nil {
-		return err
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
+		return fmt.Errorf("watcher stopped")
 	}
-
-	log.Printf("ConfigWatcher: Watching %s for changes (driver: %s)", absPath, driver.Name())
+	if !w.dirs[dir] {
+		if err := w.watcher.Add(dir); err != nil {
+			return fmt.Errorf("watch %s: %w", dir, err)
+		}
+		w.dirs[dir] = true
+	}
+	w.files[abs] = true
+	log.Printf("ConfigWatcher: watching %s", abs)
 	return nil
 }
 
-// Start begins watching for configuration changes
+// Start begins delivering change notifications.
 func (w *ConfigWatcher) Start() {
-	go w.watchLoop()
+	w.wg.Add(2)
+	go w.eventLoop()
+	go w.dispatchLoop()
 }
 
-// Stop stops the configuration watcher
+// Stop ends watching. Pending (debounced) notifications are dropped and no
+// onChange call is running when Stop returns.
 func (w *ConfigWatcher) Stop() error {
-	w.cancel()
-	return w.watcher.Close()
+	w.mu.Lock()
+	if w.stopped {
+		w.mu.Unlock()
+		return nil
+	}
+	w.stopped = true
+	for _, t := range w.timers {
+		t.Stop()
+	}
+	w.timers = map[string]*time.Timer{}
+	w.mu.Unlock()
+
+	close(w.done)
+	err := w.watcher.Close()
+	w.wg.Wait()
+	return err
 }
 
-// watchLoop is the main event loop for file system changes
-func (w *ConfigWatcher) watchLoop() {
-	debounceTimers := make(map[string]*time.Timer)
-
+func (w *ConfigWatcher) eventLoop() {
+	defer w.wg.Done()
 	for {
 		select {
-		case <-w.ctx.Done():
+		case <-w.done:
 			return
-
 		case event, ok := <-w.watcher.Events:
 			if !ok {
 				return
 			}
-
-			if event.Op&(fsnotify.Write|fsnotify.Create) != 0 {
-				absPath, err := filepath.Abs(event.Name)
-				if err != nil {
-					log.Printf("ConfigWatcher: Error resolving path %s: %v", event.Name, err)
-					continue
-				}
-
-				// Debounce: only reload after no changes for debounceDelay
-				if timer, exists := debounceTimers[absPath]; exists {
-					timer.Stop()
-				}
-
-				debounceTimers[absPath] = time.AfterFunc(w.debounceDelay, func() {
-					w.reloadConfig(absPath)
-					delete(debounceTimers, absPath)
-				})
-			}
-
+			w.handleEvent(event)
 		case err, ok := <-w.watcher.Errors:
 			if !ok {
 				return
 			}
-			log.Printf("ConfigWatcher: Error: %v", err)
+			log.Printf("ConfigWatcher: %v", err)
 		}
 	}
 }
 
-// reloadConfig reloads the configuration for a specific driver
-func (w *ConfigWatcher) reloadConfig(configPath string) {
-	w.mu.RLock()
-	driver, exists := w.drivers[configPath]
-	w.mu.RUnlock()
-
-	if !exists {
-		log.Printf("ConfigWatcher: No driver registered for config file %s", configPath)
+func (w *ConfigWatcher) handleEvent(event fsnotify.Event) {
+	if !event.Has(fsnotify.Write) && !event.Has(fsnotify.Create) && !event.Has(fsnotify.Rename) {
+		return
+	}
+	abs, err := filepath.Abs(event.Name)
+	if err != nil {
 		return
 	}
 
-	log.Printf("ConfigWatcher: Detected change in %s, reloading driver %s...", configPath, driver.Name())
-
-	if err := driver.ReloadConfig(configPath); err != nil {
-		log.Printf("ConfigWatcher: Error reloading config for driver %s: %v", driver.Name(), err)
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.stopped {
 		return
 	}
+	switch {
+	case w.files[abs]:
+		if !event.Has(fsnotify.Rename) { // a rename away is followed by a Create
+			w.schedule(abs)
+		}
+	case strings.HasPrefix(filepath.Base(abs), ".."):
+		// ConfigMap-style atomic update: every watched file of the
+		// directory may have changed.
+		dir := filepath.Dir(abs)
+		for f := range w.files {
+			if filepath.Dir(f) == dir {
+				w.schedule(f)
+			}
+		}
+	}
+}
 
-	log.Printf("ConfigWatcher: Successfully reloaded driver %s", driver.Name())
+// schedule (re)arms the debounce timer of a file; w.mu must be held.
+func (w *ConfigWatcher) schedule(path string) {
+	if t, ok := w.timers[path]; ok {
+		t.Stop()
+	}
+	w.timers[path] = time.AfterFunc(w.debounce, func() {
+		w.mu.Lock()
+		delete(w.timers, path)
+		stopped := w.stopped
+		w.mu.Unlock()
+		if stopped {
+			return
+		}
+		select {
+		case w.pending <- path:
+		case <-w.done:
+		}
+	})
+}
+
+func (w *ConfigWatcher) dispatchLoop() {
+	defer w.wg.Done()
+	for {
+		select {
+		case <-w.done:
+			return
+		case path := <-w.pending:
+			log.Printf("ConfigWatcher: change detected in %s", path)
+			w.onChange(path)
+		}
+	}
 }

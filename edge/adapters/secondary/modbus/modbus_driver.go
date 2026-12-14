@@ -2,488 +2,401 @@ package modbus
 
 import (
 	"context"
-	"encoding/binary"
+	"errors"
 	"fmt"
 	"log"
-	"math"
 	"sync"
 	"time"
 
 	"github.com/fabianmerino/sparkplug-go/core/ports"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/drivers"
 )
 
-// ModbusDriver implements the ports.IndustrialDriver interface for Modbus protocol
+// ModbusDriver implements ports.IndustrialDriver for Modbus TCP/RTU.
+//
+// Lifecycle operations (Init, Start, Stop, ReloadConfig) are serialized.
+// Each polling generation has its own context, so a reload or stop
+// terminates every poller of the previous configuration before the next
+// one starts.
 type ModbusDriver struct {
 	ports.Sealed
-	name           string
-	configPath     string
+	name       string
+	configPath string
+	dial       dialFunc
+
+	lifecycle sync.Mutex // serializes Init/Start/Stop/ReloadConfig
+
+	mu             sync.RWMutex // guards the fields below
 	config         *ModbusFileConfig
-	client         *ModbusClient
-	ctx            context.Context
-	cancel         context.CancelFunc
+	conn           conn
+	running        bool
+	degraded       error
 	dataHandlers   []ports.DataHandler
 	commandHandler ports.CommandHandler
-	mu             sync.RWMutex
-	isRunning      bool
+
+	pollCancel context.CancelFunc
+	pollWG     sync.WaitGroup
 }
 
-// NewModbusDriver creates a new Modbus driver instance
+// NewModbusDriver creates a new Modbus driver instance.
 func NewModbusDriver(configPath string) (ports.IndustrialDriver, error) {
-	config, err := LoadModbusConfig(configPath)
+	return newModbusDriver(configPath, dialGridx)
+}
+
+func newModbusDriver(configPath string, dial dialFunc) (*ModbusDriver, error) {
+	config, err := loadValidConfig(configPath)
 	if err != nil {
-		return nil, fmt.Errorf("failed to load modbus config: %w", err)
+		return nil, err
 	}
-
-	if err := config.Validate(); err != nil {
-		return nil, fmt.Errorf("invalid modbus config: %w", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-
 	return &ModbusDriver{
-		name:         fmt.Sprintf("modbus-%s", config.Connection.Address),
-		configPath:   configPath,
-		config:       config,
-		ctx:          ctx,
-		cancel:       cancel,
-		dataHandlers: make([]ports.DataHandler, 0),
+		name:       fmt.Sprintf("modbus-%s", config.Connection.Address),
+		configPath: configPath,
+		config:     config,
+		dial:       dial,
 	}, nil
 }
 
-// Name returns the driver name
-func (d *ModbusDriver) Name() string {
-	return d.name
+func loadValidConfig(path string) (*ModbusFileConfig, error) {
+	config, err := LoadModbusConfig(path)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load modbus config: %w", err)
+	}
+	if err := config.Validate(); err != nil {
+		return nil, fmt.Errorf("invalid modbus config: %w", err)
+	}
+	return config, nil
 }
 
-// Type returns the driver type
-func (d *ModbusDriver) Type() string {
-	return "modbus"
-}
+// Name returns the driver name.
+func (d *ModbusDriver) Name() string { return d.name }
 
-// Init initializes the Modbus driver
+// Type returns the driver type.
+func (d *ModbusDriver) Type() string { return "modbus" }
+
+// Init opens the connection.
 func (d *ModbusDriver) Init(ctx context.Context) error {
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
+
+	d.mu.RLock()
+	cfg := d.config
+	d.mu.RUnlock()
+
+	c, err := d.dial(cfg.Connection)
+	if err != nil {
+		return err
+	}
 	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	// Configure connection
-	conn := d.config.Connection
-	var err error
-
-	if conn.Type == "tcp" {
-		// Create TCP client
-		d.client, err = NewModbusTCPClient(fmt.Sprintf("tcp://%s", conn.Address))
-		if err != nil {
-			return fmt.Errorf("failed to create modbus TCP client: %w", err)
-		}
-	} else if conn.Type == "rtu" {
-		// Create RTU client
-		d.client = NewModbusClient()
-		d.client.Controller = fmt.Sprintf("file://%s", conn.SerialPort)
-		d.client.BaudRate = conn.BaudRate
-		d.client.DataBits = conn.DataBits
-		d.client.Parity = conn.Parity
-		d.client.StopBits = conn.StopBits
-	} else {
-		return fmt.Errorf("unsupported connection type: %s", conn.Type)
+	prev := d.conn
+	d.conn, d.degraded = c, nil
+	d.mu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
 	}
-
-	// Set timeout and transmission mode
-	d.client.Timeout = conn.Timeout
-	d.client.TransmissionMode = conn.TransmissionMode
-
-	// Initialize the client (creates handler)
-	if err := d.client.InitClient(); err != nil {
-		return fmt.Errorf("failed to initialize modbus client: %w", err)
-	}
-
-	// Connect to Modbus
-	if err := d.client.Connect(); err != nil {
-		return fmt.Errorf("failed to connect to modbus: %w", err)
-	}
-
-	log.Printf("ModbusDriver: Connected to %s (%s)", d.client.Controller, conn.Type)
+	log.Printf("ModbusDriver: connected to %s (%s)", cfg.Connection.Address+cfg.Connection.SerialPort, cfg.Connection.Type)
 	return nil
 }
 
-// Start begins polling configured devices
+// Start begins polling every configured device.
 func (d *ModbusDriver) Start() error {
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
+
 	d.mu.Lock()
-	if d.isRunning {
+	if d.running {
 		d.mu.Unlock()
 		return fmt.Errorf("driver already running")
 	}
-	d.isRunning = true
+	d.running = true
 	d.mu.Unlock()
 
-	// Start polling goroutine for each device
-	for _, device := range d.config.Devices {
-		go d.pollDevice(device)
-	}
-
-	log.Printf("ModbusDriver: Started polling %d devices", len(d.config.Devices))
+	d.startPolling()
 	return nil
 }
 
-// Stop halts polling and closes connections
+// Stop halts polling and closes the connection.
 func (d *ModbusDriver) Stop() error {
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
+
+	d.stopPolling()
 	d.mu.Lock()
-	defer d.mu.Unlock()
-
-	if !d.isRunning {
-		return nil
-	}
-
-	d.cancel()
-	d.isRunning = false
-
-	if d.client != nil {
-		if err := d.client.Disconnect(); err != nil {
-			log.Printf("ModbusDriver: Error disconnecting: %v", err)
+	d.running = false
+	c := d.conn
+	d.conn = nil
+	d.mu.Unlock()
+	if c != nil {
+		if err := c.Close(); err != nil {
+			log.Printf("ModbusDriver: error disconnecting: %v", err)
 		}
 	}
-
-	log.Printf("ModbusDriver: Stopped")
+	log.Printf("ModbusDriver: stopped")
 	return nil
 }
 
-// IsConnected returns the connection status
+// IsConnected reports whether a connection is open and the driver is not
+// degraded.
 func (d *ModbusDriver) IsConnected() bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.client != nil && d.client.isConnected
+	return d.conn != nil && d.degraded == nil
 }
 
-// GetDevices returns information about all configured devices
+// Degraded returns the error that left the driver degraded, or nil.
+func (d *ModbusDriver) Degraded() error {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.degraded
+}
+
+// GetDevices returns information about all configured devices.
 func (d *ModbusDriver) GetDevices() []ports.DeviceInfo {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	return d.config.ToDeviceInfoList()
 }
 
-// RegisterDataHandler registers a callback for when new data is received
+// RegisterDataHandler registers a callback for new data.
 func (d *ModbusDriver) RegisterDataHandler(handler ports.DataHandler) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.dataHandlers = append(d.dataHandlers, handler)
 }
 
-// RegisterCommandHandler registers a callback for executing commands
+// RegisterCommandHandler registers a callback for executing commands.
 func (d *ModbusDriver) RegisterCommandHandler(handler ports.CommandHandler) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.commandHandler = handler
 }
 
-// ExecuteCommand executes a write command to a device
+// ExecuteCommand writes value to the writable coil or holding register named
+// command of device deviceID.
 func (d *ModbusDriver) ExecuteCommand(deviceID, command string, value any) error {
 	d.mu.RLock()
-	defer d.mu.RUnlock()
-
-	if d.client == nil {
-		return fmt.Errorf("modbus client not initialized")
+	cfg, c := d.config, d.conn
+	d.mu.RUnlock()
+	if c == nil {
+		return fmt.Errorf("modbus connection not available")
 	}
 
-	// Find device
-	var targetDevice *ModbusDevice
-	for _, dev := range d.config.Devices {
-		if dev.ID == deviceID {
-			targetDevice = &dev
-			break
-		}
-	}
-
-	if targetDevice == nil {
+	dev, ok := cfg.device(deviceID)
+	if !ok {
 		return fmt.Errorf("device %s not found", deviceID)
 	}
 
-	// Find register to write
-	var targetReg *ModbusRegister
-	for _, reg := range targetDevice.Registers.Coils {
-		if reg.Name == command && reg.Writable {
-			targetReg = &reg
-			break
+	for _, reg := range dev.Registers.Coils {
+		if reg.Name != command {
+			continue
 		}
-	}
-	if targetReg == nil {
-		for _, reg := range targetDevice.Registers.HoldingRegisters {
-			if reg.Name == command && reg.Writable {
-				targetReg = &reg
-				break
-			}
+		if !reg.Writable {
+			return fmt.Errorf("coil %s of device %s is not writable", command, deviceID)
 		}
+		b, err := toBool(value)
+		if err != nil {
+			return err
+		}
+		return c.WriteSingleCoil(dev.SlaveID, reg.Address[0], b)
 	}
-
-	if targetReg == nil {
-		return fmt.Errorf("writable register %s not found in device %s", command, deviceID)
+	for _, reg := range dev.Registers.HoldingRegisters {
+		if reg.Name != command {
+			continue
+		}
+		if !reg.Writable {
+			return fmt.Errorf("holding register %s of device %s is not writable", command, deviceID)
+		}
+		data, err := encodeRegister(value, reg)
+		if err != nil {
+			return err
+		}
+		return c.WriteRegisters(dev.SlaveID, reg.Address[0], data)
 	}
-
-	// Execute write based on register type
-	// This is a simplified implementation - you'd need to add the actual write logic
-	log.Printf("ModbusDriver: Execute command %s on device %s with value %v", command, deviceID, value)
-	return fmt.Errorf("command execution not yet implemented")
+	return fmt.Errorf("writable register %s not found in device %s", command, deviceID)
 }
 
-// ReloadConfig reloads the driver configuration from file
+// ReloadConfig validates and applies a new configuration. On failure the
+// previous configuration stays (or is restored); see drivers.ErrReloadRejected
+// and drivers.ErrRollbackFailed.
 func (d *ModbusDriver) ReloadConfig(configPath string) error {
-	d.mu.Lock()
-	defer d.mu.Unlock()
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
 
-	log.Printf("ModbusDriver: Reloading configuration from %s", configPath)
-
-	newConfig, err := LoadModbusConfig(configPath)
+	newCfg, err := loadValidConfig(configPath)
 	if err != nil {
-		return fmt.Errorf("failed to reload config: %w", err)
+		return fmt.Errorf("%w: %v", drivers.ErrReloadRejected, err)
 	}
 
-	if err := newConfig.Validate(); err != nil {
-		return fmt.Errorf("invalid reloaded config: %w", err)
-	}
+	d.mu.RLock()
+	oldCfg, oldConn, running := d.config, d.conn, d.running
+	wasDegraded := d.degraded != nil
+	d.mu.RUnlock()
 
-	// Check if connection settings changed
-	connectionChanged := d.config.Connection != newConfig.Connection
+	d.stopPolling()
 
+	connectionChanged := oldCfg.Connection != newCfg.Connection || oldConn == nil || wasDegraded
+	newConn := oldConn
 	if connectionChanged {
-		log.Printf("ModbusDriver: Connection settings changed, reconnecting...")
-		if d.client != nil {
-			d.client.Disconnect()
+		// Serial ports are exclusive: close the old connection first.
+		if oldConn != nil {
+			_ = oldConn.Close()
 		}
-
-		// Update config
-		d.config = newConfig
-		d.configPath = configPath
-
-		// Reinitialize
-		if err := d.Init(d.ctx); err != nil {
-			return fmt.Errorf("failed to reinitialize after config reload: %w", err)
-		}
-
-		// Restart if was running
-		if d.isRunning {
-			d.isRunning = false
-			if err := d.Start(); err != nil {
-				return fmt.Errorf("failed to restart after config reload: %w", err)
+		newConn, err = d.dial(newCfg.Connection)
+		if err != nil {
+			restored, rbErr := d.dial(oldCfg.Connection)
+			if rbErr != nil {
+				d.mu.Lock()
+				d.conn = nil
+				d.degraded = fmt.Errorf("%w: new config: %v; restore: %v", drivers.ErrRollbackFailed, err, rbErr)
+				degraded := d.degraded
+				d.mu.Unlock()
+				log.Printf("ModbusDriver: %v", degraded)
+				return degraded
 			}
+			d.mu.Lock()
+			d.conn = restored
+			d.degraded = nil
+			d.mu.Unlock()
+			if running {
+				d.startPolling()
+			}
+			return fmt.Errorf("%w: %v", drivers.ErrReloadRejected, err)
 		}
-	} else {
-		// Just update config without reconnecting
-		d.config = newConfig
-		d.configPath = configPath
 	}
 
-	log.Printf("ModbusDriver: Configuration reloaded successfully")
+	d.mu.Lock()
+	d.config = newCfg
+	d.configPath = configPath
+	d.conn = newConn
+	d.degraded = nil
+	d.mu.Unlock()
+	if running {
+		d.startPolling()
+	}
+	log.Printf("ModbusDriver: configuration reloaded from %s (%d devices, reconnected: %v)", configPath, len(newCfg.Devices), connectionChanged)
 	return nil
 }
 
-// pollDevice polls a single device at its configured interval
-func (d *ModbusDriver) pollDevice(device ModbusDevice) {
+func (d *ModbusDriver) startPolling() {
+	d.mu.Lock()
+	cfg, c := d.config, d.conn
+	ctx, cancel := context.WithCancel(context.Background())
+	d.pollCancel = cancel
+	d.mu.Unlock()
+
+	if c == nil {
+		return
+	}
+	for _, dev := range cfg.Devices {
+		d.pollWG.Add(1)
+		go d.pollDevice(ctx, c, dev)
+	}
+	log.Printf("ModbusDriver: polling %d device(s)", len(cfg.Devices))
+}
+
+// stopPolling cancels the current pollers and waits until they exit, so no
+// data of the previous generation is produced afterwards.
+func (d *ModbusDriver) stopPolling() {
+	d.mu.Lock()
+	cancel := d.pollCancel
+	d.pollCancel = nil
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	d.pollWG.Wait()
+}
+
+func (d *ModbusDriver) pollDevice(ctx context.Context, c conn, device ModbusDevice) {
+	defer d.pollWG.Done()
 	ticker := time.NewTicker(device.PollInterval)
 	defer ticker.Stop()
 
-	log.Printf("ModbusDriver: Started polling device %s (slave %d) every %v", device.ID, device.SlaveID, device.PollInterval)
-
 	for {
 		select {
-		case <-d.ctx.Done():
-			log.Printf("ModbusDriver: Stopped polling device %s", device.ID)
+		case <-ctx.Done():
 			return
 		case <-ticker.C:
-			if err := d.readDevice(device); err != nil {
-				log.Printf("ModbusDriver: Error reading device %s: %v", device.ID, err)
+			metrics, err := readDevice(c, device)
+			if err != nil {
+				log.Printf("ModbusDriver: device %s: %v", device.ID, err)
+			}
+			if ctx.Err() != nil || len(metrics) == 0 {
+				continue
+			}
+			d.mu.RLock()
+			handlers := append([]ports.DataHandler(nil), d.dataHandlers...)
+			d.mu.RUnlock()
+			for _, h := range handlers {
+				if err := h(device.ID, metrics); err != nil {
+					log.Printf("ModbusDriver: data handler for device %s: %v", device.ID, err)
+				}
 			}
 		}
 	}
 }
 
-// readDevice reads all registers from a device and publishes metrics
-func (d *ModbusDriver) readDevice(device ModbusDevice) error {
-	metrics := make([]ports.MetricPayload, 0)
+// readDevice reads every register of a device. Registers that fail are
+// skipped; the error summarizes them.
+func readDevice(c conn, device ModbusDevice) ([]ports.MetricPayload, error) {
 	now := time.Now().UnixMilli()
+	var metrics []ports.MetricPayload
+	var errs []error
 
-	// Read discrete inputs
-	for _, reg := range device.Registers.DiscreteInputs {
-		if len(reg.Address) == 0 {
-			continue
-		}
-		results, err := d.client.client.ReadDiscreteInputs(context.Background(), reg.Address[0], uint16(len(reg.Address)))
-		if err != nil {
-			log.Printf("ModbusDriver: Error reading discrete input %s: %v", reg.Name, err)
-			continue
-		}
-		for i, val := range results {
+	readBits := func(regs []ModbusRegister, read func(uint8, uint16, uint16) ([]byte, error)) {
+		for _, reg := range regs {
+			if len(reg.Address) == 0 {
+				continue
+			}
+			res, err := read(device.SlaveID, reg.Address[0], 1)
+			if err != nil || len(res) == 0 {
+				errs = append(errs, fmt.Errorf("%s: %v", reg.Name, err))
+				continue
+			}
 			metrics = append(metrics, ports.MetricPayload{
 				Name:      reg.Name,
-				DataType:  d.mapModbusDataType(reg.DataType),
-				Value:     val != 0, // Convert uint8 to bool
+				DataType:  string(sparkplugType(reg, true)),
+				Value:     res[0]&0x01 == 1,
 				Timestamp: now,
 			})
-			_ = i // Use index if needed for array registers
-			break // For now, just use first value
 		}
 	}
-
-	// Read coils
-	for _, reg := range device.Registers.Coils {
-		if len(reg.Address) == 0 {
-			continue
-		}
-		results, err := d.client.client.ReadCoils(context.Background(), reg.Address[0], uint16(len(reg.Address)))
-		if err != nil {
-			log.Printf("ModbusDriver: Error reading coil %s: %v", reg.Name, err)
-			continue
-		}
-		for _, val := range results {
+	readWords := func(regs []ModbusRegister, read func(uint8, uint16, uint16) ([]byte, error)) {
+		for _, reg := range regs {
+			if len(reg.Address) == 0 {
+				continue
+			}
+			raw, err := read(device.SlaveID, reg.Address[0], registerWidth(reg))
+			if err != nil {
+				errs = append(errs, fmt.Errorf("%s: %v", reg.Name, err))
+				continue
+			}
+			value, err := decodeRegister(raw, reg)
+			if err != nil {
+				errs = append(errs, err)
+				continue
+			}
 			metrics = append(metrics, ports.MetricPayload{
 				Name:      reg.Name,
-				DataType:  d.mapModbusDataType(reg.DataType),
-				Value:     val != 0, // Convert uint8 to bool
+				DataType:  string(sparkplugType(reg, false)),
+				Value:     value,
 				Timestamp: now,
 			})
-			break // For now, just use first value
 		}
 	}
 
-	// Read input registers (simplified - needs proper data type handling)
-	for _, reg := range device.Registers.InputRegisters {
-		if len(reg.Address) == 0 {
-			continue
-		}
-		// Determine quantity based on data type
-		quantity := uint16(len(reg.Address))
-		results, err := d.client.client.ReadInputRegisters(context.Background(), reg.Address[0], quantity)
-		if err != nil {
-			log.Printf("ModbusDriver: Error reading input register %s: %v", reg.Name, err)
-			continue
-		}
+	readBits(device.Registers.DiscreteInputs, c.ReadDiscreteInputs)
+	readBits(device.Registers.Coils, c.ReadCoils)
+	readWords(device.Registers.InputRegisters, c.ReadInputRegisters)
+	readWords(device.Registers.HoldingRegisters, c.ReadHoldingRegisters)
 
-		value := d.parseRegisterValue(results, reg.DataType, reg.ByteOrder, reg.Scale)
-		metrics = append(metrics, ports.MetricPayload{
-			Name:      reg.Name,
-			DataType:  d.mapModbusDataType(reg.DataType),
-			Value:     value,
-			Timestamp: now,
-		})
-	}
-
-	// Read holding registers
-	for _, reg := range device.Registers.HoldingRegisters {
-		if len(reg.Address) == 0 {
-			continue
-		}
-		quantity := uint16(len(reg.Address))
-		results, err := d.client.ReadHoldingRegisters(device.SlaveID, reg.Address[0], quantity)
-		if err != nil {
-			log.Printf("ModbusDriver: Error reading holding register %s: %v", reg.Name, err)
-			continue
-		}
-
-		// Convert []uint16 to []byte
-		bytes := make([]byte, len(results)*2)
-		for i, val := range results {
-			binary.BigEndian.PutUint16(bytes[i*2:], val)
-		}
-
-		value := d.parseRegisterValue(bytes, reg.DataType, reg.ByteOrder, reg.Scale)
-		metrics = append(metrics, ports.MetricPayload{
-			Name:      reg.Name,
-			DataType:  d.mapModbusDataType(reg.DataType),
-			Value:     value,
-			Timestamp: now,
-		})
-	}
-
-	// Publish metrics via registered handlers
-	d.mu.RLock()
-	handlers := d.dataHandlers
-	d.mu.RUnlock()
-
-	for _, handler := range handlers {
-		if err := handler(device.ID, metrics); err != nil {
-			log.Printf("ModbusDriver: Error in data handler for device %s: %v", device.ID, err)
-		}
-	}
-
-	return nil
+	return metrics, errors.Join(errs...)
 }
 
-// parseRegisterValue converts raw register data to typed value
-func (d *ModbusDriver) parseRegisterValue(data []byte, dataType, byteOrder string, scale float64) any {
-	if len(data) == 0 {
-		return nil
+func (c *ModbusFileConfig) device(id string) (ModbusDevice, bool) {
+	for _, dev := range c.Devices {
+		if dev.ID == id {
+			return dev, true
+		}
 	}
-
-	// Simple implementation - extend based on your needs
-	switch dataType {
-	case "BOOLEAN", "BOOL8":
-		return data[0] != 0
-	case "INT16":
-		if len(data) >= 2 {
-			val := int16(binary.BigEndian.Uint16(data[0:2]))
-			return float64(val) * scale
-		}
-	case "UINT16":
-		if len(data) >= 2 {
-			val := binary.BigEndian.Uint16(data[0:2])
-			return float64(val) * scale
-		}
-	case "INT32":
-		if len(data) >= 4 {
-			val := int32(binary.BigEndian.Uint32(data[0:4]))
-			return float64(val) * scale
-		}
-	case "UINT32":
-		if len(data) >= 4 {
-			val := binary.BigEndian.Uint32(data[0:4])
-			return float64(val) * scale
-		}
-	case "FIXED", "UFIXED":
-		if len(data) >= 2 {
-			val := binary.BigEndian.Uint16(data[0:2])
-			return float64(val) * scale
-		}
-	case "FLOAT32-IEEE", "FLOAT32":
-		if len(data) >= 4 {
-			bits := binary.BigEndian.Uint32(data[0:4])
-			return float64(math.Float32frombits(bits)) * scale
-		}
-	case "STRING":
-		return string(data)
-	}
-
-	return nil
-}
-
-// mapModbusDataType converts Modbus data type string to Sparkplug domain.MetricDataType format
-func (d *ModbusDriver) mapModbusDataType(modbusType string) string {
-	switch modbusType {
-	case "INT8":
-		return "Int8"
-	case "UINT8":
-		return "UInt8"
-	case "INT16":
-		return "Int16"
-	case "UINT16":
-		return "UInt16"
-	case "INT32":
-		return "Int32"
-	case "UINT32":
-		return "UInt32"
-	case "INT64":
-		return "Int64"
-	case "UINT64":
-		return "UInt64"
-	case "FLOAT", "FLOAT32", "FLOAT32-IEEE":
-		return "Float"
-	case "DOUBLE":
-		return "Double"
-	case "BOOLEAN", "BOOL", "BOOL8":
-		return "Boolean"
-	case "STRING":
-		return "String"
-	case "BYTES", "BYTESTRING":
-		return "Bytes"
-	case "FIXED", "UFIXED":
-		return "Float" // Fixed-point as Float for simplicity
-	default:
-		return modbusType // Return as-is if no mapping found
-	}
+	return ModbusDevice{}, false
 }

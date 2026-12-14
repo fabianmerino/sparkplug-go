@@ -2,259 +2,355 @@ package s7
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"log"
 	"sync"
+	"time"
 
 	"github.com/fabianmerino/sparkplug-go/core/ports"
+	"github.com/fabianmerino/sparkplug-go/edge/adapters/secondary/drivers"
 )
 
-// S7Driver implements the IndustrialDriver interface for Siemens S7 PLCs
+// S7Driver implements ports.IndustrialDriver for Siemens S7 PLCs. The PLC is
+// published as one Sparkplug device whose metrics are the configured tags.
+//
+// Lifecycle operations (Init, Start, Stop, ReloadConfig) are serialized.
+// Each polling generation has its own context, so a reload or stop ends the
+// poller of the previous configuration before the next one starts. Data is
+// delivered to the handlers from the poller itself (no buffered channel), so
+// a slow consumer delays polling instead of blocking it forever.
 type S7Driver struct {
 	ports.Sealed
-	name           string
-	configFile     string
+	name       string
+	configPath string
+	dial       dialFunc
+
+	lifecycle sync.Mutex // serializes Init/Start/Stop/ReloadConfig
+
+	mu             sync.RWMutex // guards the fields below
 	config         S7Config
-	devices        []ports.DeviceInfo
+	conn           plcConn
 	client         *S7Client
-	dataHandler    ports.DataHandler
+	running        bool
+	degraded       error
+	dataHandlers   []ports.DataHandler
 	commandHandler ports.CommandHandler
-	mu             sync.RWMutex
-	stopCh         chan struct{}
-	wg             sync.WaitGroup
+
+	pollCancel context.CancelFunc
+	pollWG     sync.WaitGroup
 }
 
-// NewS7Driver creates a new S7 driver instance
+// NewS7Driver creates a new S7 driver instance. The configuration is loaded
+// and validated immediately.
 func NewS7Driver(configFile string) (ports.IndustrialDriver, error) {
+	return newS7Driver(configFile, dialGos7)
+}
+
+func newS7Driver(configFile string, dial dialFunc) (*S7Driver, error) {
+	config, _, err := LoadS7Config(configFile)
+	if err != nil {
+		return nil, err
+	}
 	return &S7Driver{
-		name:       "S7 Driver",
-		configFile: configFile,
-		stopCh:     make(chan struct{}),
+		name:       "s7-" + config.deviceID(),
+		configPath: configFile,
+		config:     config,
+		dial:       dial,
 	}, nil
 }
 
-// Name returns the driver name
-func (d *S7Driver) Name() string {
-	return d.name
-}
+// Name returns the driver name.
+func (d *S7Driver) Name() string { return d.name }
 
-// Type returns the driver type
-func (d *S7Driver) Type() string {
-	return "s7"
-}
+// Type returns the driver type.
+func (d *S7Driver) Type() string { return "s7" }
 
-// Init initializes the S7 driver
+// Init connects to the PLC.
 func (d *S7Driver) Init(ctx context.Context) error {
-	log.Printf("S7Driver: Initializing driver with config file: %s", d.configFile)
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
 
-	// Load configuration
-	config, deviceInfos, err := LoadS7Config(d.configFile)
+	d.mu.RLock()
+	cfg := d.config
+	d.mu.RUnlock()
+
+	c, err := d.dial(cfg.PLC)
 	if err != nil {
-		return fmt.Errorf("failed to load S7 config: %w", err)
+		return err
 	}
-
-	d.config = config
-
-	// Store devices
-	d.devices = deviceInfos
-
-	// Create S7 client
-	d.client = NewS7Client(config)
-
-	// Connect to PLC
-	if err := d.client.Connect(); err != nil {
-		return fmt.Errorf("failed to connect to S7 PLC: %w", err)
+	d.mu.Lock()
+	prev := d.conn
+	d.conn, d.client, d.degraded = c, newS7Client(c), nil
+	d.mu.Unlock()
+	if prev != nil {
+		_ = prev.Close()
 	}
-
-	log.Printf("S7Driver: Initialized with %d device(s)", len(d.devices))
+	log.Printf("S7Driver: connected to %s PLC %q at %s (rack %d, slot %d)",
+		cfg.PLC.Type, cfg.PLC.Name, cfg.PLC.IP, cfg.PLC.Rack, cfg.PLC.Slot)
 	return nil
 }
 
-// Start starts the S7 driver
+// Start begins polling. A stopped driver can be started again after Init.
 func (d *S7Driver) Start() error {
-	log.Println("S7Driver: Starting...")
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
 
-	// Start polling
-	d.client.StartPolling()
+	d.mu.Lock()
+	if d.running {
+		d.mu.Unlock()
+		return fmt.Errorf("driver already running")
+	}
+	d.running = true
+	d.mu.Unlock()
 
-	// Start data change processing
-	d.wg.Add(1)
-	go d.processDataChanges()
-
-	log.Println("S7Driver: Started successfully")
+	d.startPolling()
 	return nil
 }
 
-// Stop stops the S7 driver
+// Stop halts polling and closes the connection. It is idempotent.
 func (d *S7Driver) Stop() error {
-	log.Println("S7Driver: Stopping...")
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
 
-	close(d.stopCh)
-	d.wg.Wait()
-
-	if d.client != nil {
-		if err := d.client.Disconnect(); err != nil {
-			log.Printf("S7Driver: Error disconnecting client: %v", err)
+	d.stopPolling()
+	d.mu.Lock()
+	d.running = false
+	c := d.conn
+	d.conn, d.client = nil, nil
+	d.mu.Unlock()
+	if c != nil {
+		if err := c.Close(); err != nil {
+			log.Printf("S7Driver: error disconnecting: %v", err)
 		}
 	}
-
-	log.Println("S7Driver: Stopped")
+	log.Printf("S7Driver: stopped")
 	return nil
 }
 
-// GetDevices returns the list of devices managed by this driver
-func (d *S7Driver) GetDevices() []ports.DeviceInfo {
-	return d.devices
+// IsConnected reports whether a connection is open and the driver is not
+// degraded.
+func (d *S7Driver) IsConnected() bool {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.conn != nil && d.degraded == nil
 }
 
-// RegisterDataHandler registers a callback for data updates
+// Degraded returns the error that left the driver degraded, or nil.
+func (d *S7Driver) Degraded() error {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return d.degraded
+}
+
+// GetDevices returns the PLC as a device with its tags as metrics.
+func (d *S7Driver) GetDevices() []ports.DeviceInfo {
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	return buildDeviceInfoList(d.config)
+}
+
+// RegisterDataHandler registers a callback for new data.
 func (d *S7Driver) RegisterDataHandler(handler ports.DataHandler) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
-	d.dataHandler = handler
+	d.dataHandlers = append(d.dataHandlers, handler)
 }
 
-// RegisterCommandHandler registers a callback for command execution
+// RegisterCommandHandler registers a callback for command execution.
 func (d *S7Driver) RegisterCommandHandler(handler ports.CommandHandler) {
 	d.mu.Lock()
 	defer d.mu.Unlock()
 	d.commandHandler = handler
 }
 
-// ExecuteCommand executes a write command
+// ExecuteCommand writes value to the writable tag named command.
 func (d *S7Driver) ExecuteCommand(deviceID, command string, value any) error {
-	log.Printf("S7Driver: Executing command for device %s: %s = %v", deviceID, command, value)
-
-	// Find the corresponding DB configuration
-	for _, db := range d.config.DataBlocks {
-		if db.Name == command && db.Writable {
-			return d.client.WriteDB(db.DBNumber, db.Offset, value, db.DataType)
-		}
+	d.mu.RLock()
+	cfg, client := d.config, d.client
+	d.mu.RUnlock()
+	if client == nil {
+		return fmt.Errorf("S7 connection not available")
 	}
-
-	// Check outputs
-	for _, output := range d.config.Outputs {
-		if output.Name == command && output.Writable {
-			return d.client.WriteIO(output.Address, value, output.DataType)
-		}
+	if deviceID != cfg.deviceID() {
+		return fmt.Errorf("device %s not found", deviceID)
 	}
-
-	// Check markers
-	for _, marker := range d.config.Markers {
-		if marker.Name == command && marker.Writable {
-			return d.client.WriteMarker(marker.Address, value, marker.DataType)
-		}
+	tags, err := cfg.tags()
+	if err != nil {
+		return err
 	}
-
-	return fmt.Errorf("command %s not found or not writable", command)
+	for _, t := range tags {
+		if t.Name != command {
+			continue
+		}
+		if !t.Writable {
+			return fmt.Errorf("tag %s of device %s is not writable", command, deviceID)
+		}
+		log.Printf("S7Driver: writing %s.%s = %v", deviceID, command, value)
+		return client.WriteTag(t, value)
+	}
+	return fmt.Errorf("tag %s not found in device %s", command, deviceID)
 }
 
-// ReloadConfig reloads the driver configuration from file
+// ReloadConfig validates and applies a new configuration. On failure the
+// previous configuration stays (or is restored); see drivers.ErrReloadRejected
+// and drivers.ErrRollbackFailed.
 func (d *S7Driver) ReloadConfig(configPath string) error {
-	log.Printf("S7Driver: Reloading config from: %s", configPath)
+	d.lifecycle.Lock()
+	defer d.lifecycle.Unlock()
 
-	// Load new configuration
-	config, deviceInfos, err := LoadS7Config(configPath)
+	newCfg, _, err := LoadS7Config(configPath)
 	if err != nil {
-		return fmt.Errorf("failed to reload S7 config: %w", err)
+		return fmt.Errorf("%w: %v", drivers.ErrReloadRejected, err)
+	}
+
+	d.mu.RLock()
+	oldCfg, oldConn, running := d.config, d.conn, d.running
+	wasDegraded := d.degraded != nil
+	d.mu.RUnlock()
+
+	d.stopPolling()
+
+	connectionChanged := endpoint(oldCfg.PLC) != endpoint(newCfg.PLC) || oldConn == nil || wasDegraded
+	newConn := oldConn
+	if connectionChanged {
+		if oldConn != nil {
+			_ = oldConn.Close()
+		}
+		newConn, err = d.dial(newCfg.PLC)
+		if err != nil {
+			restored, rbErr := d.dial(oldCfg.PLC)
+			if rbErr != nil {
+				d.mu.Lock()
+				d.conn, d.client = nil, nil
+				d.degraded = fmt.Errorf("%w: new config: %v; restore: %v", drivers.ErrRollbackFailed, err, rbErr)
+				degraded := d.degraded
+				d.mu.Unlock()
+				log.Printf("S7Driver: %v", degraded)
+				return degraded
+			}
+			d.mu.Lock()
+			d.conn, d.client = restored, newS7Client(restored)
+			d.degraded = nil
+			d.mu.Unlock()
+			if running {
+				d.startPolling()
+			}
+			return fmt.Errorf("%w: %v", drivers.ErrReloadRejected, err)
+		}
 	}
 
 	d.mu.Lock()
-	d.config = config
-	d.configFile = configPath
-
-	// Update devices
-	d.devices = deviceInfos
+	d.config = newCfg
+	d.configPath = configPath
+	if connectionChanged {
+		d.conn, d.client = newConn, newS7Client(newConn)
+	}
+	d.degraded = nil
 	d.mu.Unlock()
-
-	log.Println("S7Driver: Config reloaded successfully")
+	if running {
+		d.startPolling()
+	}
+	log.Printf("S7Driver: configuration reloaded from %s (reconnected: %v)", configPath, connectionChanged)
 	return nil
 }
 
-// IsConnected returns the connection status
-func (d *S7Driver) IsConnected() bool {
-	if d.client == nil {
-		return false
-	}
-	return d.client.IsConnected()
+type plcEndpoint struct {
+	IP         string
+	Rack, Slot int
 }
 
-// processDataChanges processes data change events from the S7 client
-func (d *S7Driver) processDataChanges() {
-	defer d.wg.Done()
+func endpoint(p S7PLC) plcEndpoint { return plcEndpoint{p.IP, p.Rack, p.Slot} }
 
-	dataCh := d.client.GetDataChangeChan()
+func (d *S7Driver) startPolling() {
+	d.mu.Lock()
+	cfg, client := d.config, d.client
+	ctx, cancel := context.WithCancel(context.Background())
+	d.pollCancel = cancel
+	d.mu.Unlock()
 
+	if client == nil {
+		return
+	}
+	tags, err := cfg.tags()
+	if err != nil { // unreachable: configurations are validated on load
+		log.Printf("S7Driver: %v", err)
+		return
+	}
+	d.pollWG.Add(1)
+	go d.poll(ctx, client, cfg, tags)
+	log.Printf("S7Driver: polling %d tag(s) every %dms", len(tags), cfg.PLC.PollInterval)
+}
+
+// stopPolling cancels the current poller and waits until it exits, so no
+// data of the previous generation is produced afterwards.
+func (d *S7Driver) stopPolling() {
+	d.mu.Lock()
+	cancel := d.pollCancel
+	d.pollCancel = nil
+	d.mu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
+	d.pollWG.Wait()
+}
+
+// poll reads every tag each interval and reports the ones that changed
+// (report by exception). The first cycle of a generation reports all.
+func (d *S7Driver) poll(ctx context.Context, client *S7Client, cfg S7Config, tags []tag) {
+	defer d.pollWG.Done()
+	ticker := time.NewTicker(time.Duration(cfg.PLC.PollInterval) * time.Millisecond)
+	defer ticker.Stop()
+
+	deviceID := cfg.deviceID()
+	last := make(map[string]any, len(tags))
 	for {
 		select {
-		case <-d.stopCh:
+		case <-ctx.Done():
 			return
-		case event := <-dataCh:
-			d.handleDataChange(event)
+		case <-ticker.C:
+		}
+
+		metrics, err := readTags(client, tags, last)
+		if err != nil {
+			log.Printf("S7Driver: device %s: %v", deviceID, err)
+		}
+		if ctx.Err() != nil || len(metrics) == 0 {
+			continue
+		}
+		d.mu.RLock()
+		handlers := append([]ports.DataHandler(nil), d.dataHandlers...)
+		d.mu.RUnlock()
+		for _, h := range handlers {
+			if err := h(deviceID, metrics); err != nil {
+				log.Printf("S7Driver: data handler for device %s: %v", deviceID, err)
+			}
 		}
 	}
 }
 
-// handleDataChange handles a single data change event
-func (d *S7Driver) handleDataChange(event DataChangeEvent) {
-	d.mu.RLock()
-	handler := d.dataHandler
-	d.mu.RUnlock()
-
-	if handler == nil {
-		return
+// readTags reads tags and returns the metrics whose value differs from last
+// (which is updated). Failed tags are skipped and summarized in the error.
+func readTags(client *S7Client, tags []tag, last map[string]any) ([]ports.MetricPayload, error) {
+	now := time.Now().UnixMilli()
+	var metrics []ports.MetricPayload
+	var errs []error
+	for _, t := range tags {
+		value, err := client.ReadTag(t)
+		if err != nil {
+			errs = append(errs, fmt.Errorf("%s (%s): %w", t.Name, t.Address, err))
+			continue
+		}
+		if prev, ok := last[t.Name]; ok && prev == value {
+			continue
+		}
+		last[t.Name] = value
+		metrics = append(metrics, ports.MetricPayload{
+			Name:      t.Name,
+			DataType:  string(sparkplugType(t.DataType)),
+			Value:     value,
+			Timestamp: now,
+		})
 	}
-
-	// Convert to MetricPayload
-	metrics := d.convertEventToMetrics(event)
-	if metrics == nil {
-		return
-	}
-
-	// Call handler
-	if err := handler(event.DeviceID, metrics); err != nil {
-		log.Printf("S7Driver: Error in data handler: %v", err)
-	}
-}
-
-// convertEventToMetrics converts an S7 data change event to MetricPayload
-func (d *S7Driver) convertEventToMetrics(event DataChangeEvent) []ports.MetricPayload {
-	sparkplugType := d.mapS7DataType(event.DataType)
-	if sparkplugType == "" {
-		log.Printf("S7Driver: Unsupported data type %s for metric %s", event.DataType, event.TagName)
-		return nil
-	}
-
-	payload := ports.MetricPayload{
-		Name:      event.TagName,
-		Value:     event.Value,
-		DataType:  sparkplugType,
-		Timestamp: event.Timestamp.UnixMilli(),
-	}
-
-	return []ports.MetricPayload{payload}
-}
-
-// mapS7DataType maps S7 data types to Sparkplug B data types
-func (d *S7Driver) mapS7DataType(s7Type string) string {
-	switch s7Type {
-	case "bool":
-		return "Boolean"
-	case "byte":
-		return "UInt8"
-	case "int16":
-		return "Int16"
-	case "int32":
-		return "Int32"
-	case "uint16":
-		return "UInt16"
-	case "uint32":
-		return "UInt32"
-	case "float32":
-		return "Float"
-	case "string":
-		return "String"
-	default:
-		return ""
-	}
+	return metrics, errors.Join(errs...)
 }
