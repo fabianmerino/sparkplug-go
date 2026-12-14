@@ -56,31 +56,40 @@ type PayloadMessage struct {
 	Metrics   []ports.MetricPayload `json:"metrics"`
 }
 
-// SparkplugClient implements the SparkplugService interface
+// SparkplugClient implements the SparkplugService interface: the Sparkplug
+// 3.0 Primary Host Application side of the MQTT connection.
 type SparkplugClient struct {
 	ports.Sealed
-	cm                 *autopaho.ConnectionManager
-	router             *paho.StandardRouter
-	brokerURL          *url.URL
-	clientID           string
-	username           string // MQTT username
-	password           string // MQTT password
-	hostAppID          string
-	nodeRepository     ports.NodeRepository
-	deviceRepository   ports.DeviceRepository
-	metricRepository   ports.MetricRepository
-	metricsPublisher   ports.MetricsPublisher
-	qos                byte
-	groupID            string
-	edgeNodeID         string
-	mu                 sync.Mutex
-	lastSeq            map[string]uint64
-	currentLWTimestamp int64
-	ctx                context.Context
-	cancel             context.CancelFunc
-	connected          chan struct{} // channel closed when connection is up
+	cm               *autopaho.ConnectionManager
+	router           *paho.StandardRouter
+	brokerURL        *url.URL
+	clientID         string
+	username         string // MQTT username
+	password         string // MQTT password
+	hostAppID        string
+	nodeRepository   ports.NodeRepository
+	deviceRepository ports.DeviceRepository
+	metricRepository ports.MetricRepository
+	metricsPublisher ports.MetricsPublisher
+	qos              byte
+	groupID          string
+	edgeNodeID       string
+	ctx              context.Context
+	cancel           context.CancelFunc
+	connected        chan struct{} // closed when the first connection is up
 	// autoDiscoverable enables creating nodes on NBIRTH
 	autoDiscoverable bool
+	// rebirthInterval is the minimum time between two rebirth requests
+	// sent automatically to the same Edge Node.
+	rebirthInterval time.Duration
+
+	mu           sync.Mutex // guards the fields below
+	stateTS      int64      // timestamp of the STATE will of the current connection
+	online       bool
+	shuttingDown bool
+	sessions     map[nodeKey]*nodeSession
+	lastRebirth  map[nodeKey]time.Time
+	metricIndex  map[metricKey]*domain.Metric
 }
 
 // NewSparkplugClient creates a new SparkplugClient
@@ -118,18 +127,33 @@ func NewSparkplugClient(
 		metricRepository: metricRepository,
 		metricsPublisher: metricsPublisher,
 		qos:              1,
-		lastSeq:          make(map[string]uint64),
 		router:           paho.NewStandardRouter(),
 		ctx:              ctx,
 		cancel:           cancel,
-		connected:        make(chan struct{}), // init channel
+		connected:        make(chan struct{}),
 		autoDiscoverable: autoDiscoverable,
+		rebirthInterval:  5 * time.Second,
+		sessions:         make(map[nodeKey]*nodeSession),
+		lastRebirth:      make(map[nodeKey]time.Time),
+		metricIndex:      make(map[metricKey]*domain.Metric),
 	}
 
 	c.router.RegisterHandler(fmt.Sprintf("%s/#", TopicPrefix), c.messageHandler)
-	c.router.RegisterHandler(fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID), c.stateMessageHandler)
+	c.router.RegisterHandler(c.stateTopic(), c.stateMessageHandler)
 
 	return c, nil
+}
+
+// SetRebirthInterval sets the minimum time between automatic rebirth
+// requests to the same Edge Node (default 5s).
+func (c *SparkplugClient) SetRebirthInterval(d time.Duration) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.rebirthInterval = d
+}
+
+func (c *SparkplugClient) stateTopic() string {
+	return fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
 }
 
 // Connected returns a channel that is closed when the MQTT connection is established
@@ -137,43 +161,36 @@ func (c *SparkplugClient) Connected() <-chan struct{} {
 	return c.connected
 }
 
-// Connect establishes a connection to the MQTT broker using autopaho
-func (c *SparkplugClient) Connect() error {
-	stateTopic := fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
-
+// IsOnline reports whether the MQTT connection is currently up.
+func (c *SparkplugClient) IsOnline() bool {
 	c.mu.Lock()
-	c.currentLWTimestamp = time.Now().UnixMilli()
-	c.mu.Unlock()
+	defer c.mu.Unlock()
+	return c.online
+}
 
-	deathPayload := StatePayload{
-		Online:    false,
-		Timestamp: c.currentLWTimestamp,
-	}
-	deathPayloadBytes, err := json.Marshal(deathPayload)
-	if err != nil {
-		log.Printf("CRITICAL: Failed to marshal death certificate payload for LWT: %v", err)
-		return fmt.Errorf("failed to marshal death certificate payload: %w", err)
-	}
-
+// Connect starts the connection manager. Every (re)connection gets a new
+// STATE will timestamp, and the STATE birth published after it carries the
+// same timestamp, as Sparkplug 3.0 requires.
+func (c *SparkplugClient) Connect() error {
 	cliCfg := autopaho.ClientConfig{
 		ServerUrls:                    []*url.URL{c.brokerURL},
 		KeepAlive:                     20,
 		ConnectRetryDelay:             5 * time.Second,
 		ConnectTimeout:                5 * time.Second,
 		OnConnectionUp:                c.onConnectionUp,
+		OnConnectionDown:              c.onConnectionDown,
 		OnConnectError:                func(err error) { log.Printf("Error connecting to MQTT broker: %s", err) },
 		SessionExpiryInterval:         0,
 		CleanStartOnInitialConnection: true,
 		ConnectUsername:               c.username,
 		ConnectPassword:               []byte(c.password),
-		WillMessage:                   &paho.WillMessage{Topic: stateTopic, Payload: deathPayloadBytes, QoS: c.qos, Retain: true},
-		WillProperties:                &paho.WillProperties{ContentType: "application/json; charset=utf-8"},
+		ConnectPacketBuilder:          c.buildConnectPacket,
 		ClientConfig: paho.ClientConfig{
 			ClientID: c.clientID,
 			OnPublishReceived: []func(paho.PublishReceived) (bool, error){
 				func(p paho.PublishReceived) (bool, error) {
 					c.router.Route(p.Packet.Packet())
-					return false, nil
+					return true, nil
 				},
 			},
 		},
@@ -181,7 +198,6 @@ func (c *SparkplugClient) Connect() error {
 
 	cm, err := autopaho.NewConnection(c.ctx, cliCfg)
 	if err != nil {
-		log.Printf("Failed to create connection manager: %v", err)
 		return fmt.Errorf("failed to create connection manager: %w", err)
 	}
 	c.cm = cm
@@ -190,377 +206,267 @@ func (c *SparkplugClient) Connect() error {
 	return nil
 }
 
-// Disconnect disconnects from the MQTT broker
+// buildConnectPacket installs the STATE death certificate (will) with a new
+// timestamp for each connection attempt.
+func (c *SparkplugClient) buildConnectPacket(cp *paho.Connect, _ *url.URL) (*paho.Connect, error) {
+	ts := time.Now().UnixMilli()
+	c.mu.Lock()
+	if ts <= c.stateTS {
+		ts = c.stateTS + 1
+	}
+	c.stateTS = ts
+	c.mu.Unlock()
+
+	payload, err := json.Marshal(StatePayload{Online: false, Timestamp: ts})
+	if err != nil {
+		return nil, err
+	}
+	cp.CleanStart = true
+	cp.WillMessage = &paho.WillMessage{Topic: c.stateTopic(), Payload: payload, QoS: 1, Retain: true}
+	cp.WillProperties = &paho.WillProperties{ContentType: "application/json; charset=utf-8"}
+	return cp, nil
+}
+
+// Disconnect publishes the STATE death certificate and disconnects.
 func (c *SparkplugClient) Disconnect() error {
 	if c.cm == nil {
-		log.Printf("MQTT client for %s already disconnected or not initialized.", c.clientID)
 		return nil
 	}
 
 	c.mu.Lock()
-	c.currentLWTimestamp = time.Now().UnixMilli()
+	c.shuttingDown = true
+	ts := c.stateTS
+	online := c.online
 	c.mu.Unlock()
 
-	c.publishStateMessage(false, c.currentLWTimestamp)
+	if online {
+		c.publishStateMessage(false, ts)
+	}
 
-	c.cancel()
 	shutdownCtx, shutdownCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer shutdownCancel()
 	if err := c.cm.Disconnect(shutdownCtx); err != nil {
 		log.Printf("Error disconnecting connection manager: %v", err)
 	}
+	c.cancel()
 
 	c.cm = nil
 	log.Printf("Disconnected MQTT client for %s", c.clientID)
 	return nil
 }
 
-// onConnectionUp is called by autopaho when the connection is established
-func (c *SparkplugClient) onConnectionUp(cm *autopaho.ConnectionManager, connAck *paho.Connack) {
-	log.Println("onConnectionUp handler triggered: Connected to MQTT broker")
+// onConnectionUp runs on every (re)connection: the subscriptions and the
+// STATE birth are renewed each time (the session is clean).
+func (c *SparkplugClient) onConnectionUp(cm *autopaho.ConnectionManager, _ *paho.Connack) {
+	c.mu.Lock()
+	c.online = true
+	ts := c.stateTS
+	c.mu.Unlock()
+	log.Printf("Host: connected to MQTT broker")
 
-	// signal connection ready only once
-	select {
-	case <-c.connected:
-		log.Printf("Connection already established for %s", c.clientID)
-		return
-	default:
-		close(c.connected)
-	}
+	// OnConnectionUp must not block the connection manager.
+	go func() {
+		ctx, cancel := context.WithTimeout(c.ctx, 10*time.Second)
+		defer cancel()
+		// Sparkplug 3.0: subscribe to the own STATE topic and the namespace
+		// before publishing the STATE birth.
+		if _, err := cm.Subscribe(ctx, &paho.Subscribe{
+			Subscriptions: []paho.SubscribeOptions{
+				{Topic: c.stateTopic(), QoS: 1},
+				{Topic: fmt.Sprintf("%s/#", TopicPrefix), QoS: 1},
+			},
+		}); err != nil {
+			log.Printf("Host: error subscribing: %v", err)
+			return
+		}
+		c.publishStateMessage(true, ts)
 
-	// Subscribe to the host's STATE topic
-	stateTopic := fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
-	if _, err := c.cm.Subscribe(c.ctx, &paho.Subscribe{
-		Subscriptions: []paho.SubscribeOptions{
-			{Topic: stateTopic, QoS: 1},
-		},
-	}); err != nil {
-		log.Printf("Error subscribing to topic %s: %v", stateTopic, err)
-		return
-	}
-	log.Printf("Subscribed to topic %s", stateTopic)
+		select {
+		case <-c.connected:
+		default:
+			close(c.connected)
+		}
+	}()
+}
 
-	// Subscribe to all other sparkplug topics
-	if _, err := c.cm.Subscribe(c.ctx, &paho.Subscribe{
-		Subscriptions: []paho.SubscribeOptions{
-			{Topic: fmt.Sprintf("%s/#", TopicPrefix), QoS: 0},
-		},
-	}); err != nil {
-		log.Printf("Error subscribing to sparkplug topics: %v", err)
-		return
-	}
-	log.Printf("Subscribed to all sparkplug topics")
-
-	c.publishStateMessage(true, c.currentLWTimestamp)
+func (c *SparkplugClient) onConnectionDown() bool {
+	c.mu.Lock()
+	c.online = false
+	c.mu.Unlock()
+	log.Printf("Host: connection to MQTT broker lost")
+	return true
 }
 
 func (c *SparkplugClient) publishStateMessage(online bool, timestamp int64) {
-	stateTopic := fmt.Sprintf("%s/STATE/%s", TopicPrefix, c.hostAppID)
-	statePayload := StatePayload{
-		Online:    online,
-		Timestamp: timestamp,
-	}
-	statePayloadBytes, err := json.Marshal(statePayload)
+	statePayloadBytes, err := json.Marshal(StatePayload{Online: online, Timestamp: timestamp})
 	if err != nil {
-		log.Printf("CRITICAL: Error marshalling state certificate payload: %v. State message will not be published.", err)
+		log.Printf("Error marshalling STATE payload: %v", err)
 		return
 	}
 
-	pubCtx, pubCancel := context.WithTimeout(c.ctx, 5*time.Second)
+	pubCtx, pubCancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer pubCancel()
 
 	pr, err := c.cm.Publish(pubCtx, &paho.Publish{
-		Topic:   stateTopic,
+		Topic:   c.stateTopic(),
 		Payload: statePayloadBytes,
 		QoS:     1,
 		Retain:  true,
 	})
 
 	if err != nil {
-		log.Printf("Error publishing State Certificate to %s: %v", stateTopic, err)
+		log.Printf("Error publishing STATE to %s: %v", c.stateTopic(), err)
 	} else if pr != nil && pr.ReasonCode != 0 && pr.ReasonCode != 16 {
-		log.Printf("Error publishing State Certificate to %s, reason code: %d", stateTopic, pr.ReasonCode)
+		log.Printf("Error publishing STATE to %s, reason code: %d", c.stateTopic(), pr.ReasonCode)
 	} else {
-		log.Printf("Published State Certificate to %s: %s", stateTopic, string(statePayloadBytes))
+		log.Printf("Published STATE to %s: %s", c.stateTopic(), string(statePayloadBytes))
 	}
 }
 
-// stateMessageHandler handles messages received on the host's STATE topic
+// stateMessageHandler handles messages on the host's own STATE topic. If
+// another party (e.g. a stale retained will) declares this host offline
+// while it is connected, the STATE birth is published again.
 func (c *SparkplugClient) stateMessageHandler(publish *paho.Publish) {
-	statePayload := &StatePayload{}
-	if err := json.Unmarshal(publish.Payload, statePayload); err != nil {
-		log.Printf("Error extracting state payload: %v", err)
+	var state StatePayload
+	if err := json.Unmarshal(publish.Payload, &state); err != nil {
+		log.Printf("Host: invalid STATE payload: %v", err)
 		return
 	}
-	log.Printf("Received state payload: %+v", statePayload)
-	if !statePayload.Online {
-		log.Printf("Device is offline, handling accordingly...")
-		c.publishStateMessage(true, c.currentLWTimestamp)
-		log.Printf("State message published with online status: %v and timestamp: %d", true, c.currentLWTimestamp)
-	} else {
-		log.Printf("Device is online, no action needed.")
+	c.mu.Lock()
+	ts, online, shuttingDown := c.stateTS, c.online, c.shuttingDown
+	c.mu.Unlock()
+	if !state.Online && online && !shuttingDown {
+		log.Printf("Host: own STATE reported offline (timestamp %d); republishing STATE birth", state.Timestamp)
+		go c.publishStateMessage(true, ts)
 	}
-
 }
 
-// messageHandler processes incoming MQTT messages
+// messageHandler decodes Sparkplug messages and hands them to the session
+// logic in host_session.go.
 func (c *SparkplugClient) messageHandler(publish *paho.Publish) {
 	topic := publish.Topic
-	payload := publish.Payload
-
-	if !strings.HasPrefix(topic, TopicPrefix+"/") {
-		log.Printf("Ignoring message on unexpected topic: %s", topic)
-		return
-	}
-
 	parts := strings.Split(topic, "/")
-	if len(parts) == 3 && parts[1] == "STATE" {
+	if len(parts) < 2 || parts[0] != TopicPrefix || parts[1] == "STATE" {
 		return
 	}
-
-	if len(parts) < 4 {
+	if len(parts) < 4 || len(parts) > 5 {
 		log.Printf("Invalid Sparkplug topic format: %s", topic)
 		return
 	}
 
-	groupID := parts[1]
-	messageTypeStr := parts[2]
-	nodeID := parts[3]
-	var deviceID string
-	if len(parts) > 4 {
-		deviceID = parts[4]
+	msg := inbound{group: parts[1], msgType: MessageType(parts[2]), node: parts[3]}
+	if len(parts) == 5 {
+		msg.device = parts[4]
 	}
-
-	messageType := MessageType(messageTypeStr)
+	switch msg.msgType {
+	case NCMD, DCMD:
+		return // commands are for Edge Nodes
+	case NBIRTH, NDEATH, NDATA, DBIRTH, DDEATH, DDATA:
+	default:
+		log.Printf("Unknown Sparkplug message type %s on %s", msg.msgType, topic)
+		return
+	}
 
 	protoPayload := &protobuf.Payload{}
-	var metrics []ports.MetricPayload
-
-	if err := proto.Unmarshal(payload, protoPayload); err == nil {
-		var seq uint64
-		if protoPayload.Seq != nil {
-			seq = *protoPayload.Seq
-		}
-		log.Printf("Received protobuf payload on topic %s seq:%d with %d metrics", topic, seq, len(protoPayload.Metrics))
-		if protoPayload.Seq != nil {
-			seq := *protoPayload.Seq
-			c.mu.Lock()
-			last, known := c.lastSeq[topic]
-
-			// Validate sequence number (0-255 with wrap-around)
-			// NBIRTH always resets sequence.
-			// If not known (first message), accept it.
-			isValid := true
-			if messageType == NBIRTH {
-				isValid = true
-			} else if !known {
-				isValid = true
-			} else {
-				if seq == last {
-					isValid = false // Duplicate
-				} else if seq < last {
-					// Check for wrap-around (e.g. last=255, seq=0)
-					// If difference is large (e.g. > 128), it's likely a wrap-around (new)
-					// If difference is small, it's an old message
-					if last-seq < 128 {
-						isValid = false
-					}
-				}
-			}
-
-			if !isValid {
-				log.Printf("Ignoring out-of-order or duplicate message for topic %s seq %d (last %d)", topic, seq, last)
-				c.mu.Unlock()
-				return
-			}
-			c.lastSeq[topic] = seq
-			c.mu.Unlock()
-		}
-		domainMetrics, err := protobuf.ExtractDomainMetrics(protoPayload, groupID, nodeID, deviceID)
-		if err != nil {
-			log.Printf("Error extracting metrics from protobuf payload: %v", err)
-			return
-		}
-		metrics = make([]ports.MetricPayload, len(domainMetrics))
-		for i, m := range domainMetrics {
-			metrics[i] = ports.MetricPayload{
-				Name:      m.Name,
-				DataType:  string(m.DataType),
-				Value:     m.Value,
-				Timestamp: m.Timestamp.UnixMilli(),
-			}
-		}
+	if err := proto.Unmarshal(publish.Payload, protoPayload); err == nil {
+		msg.seq = protoPayload.Seq
+		msg.timestamp = int64(protoPayload.GetTimestamp())
+		msg.metrics = protobuf.DecodeMetrics(protoPayload)
 	} else {
+		// JSON fallback (non-standard publishers).
 		var payloadMessage PayloadMessage
-		if err := json.Unmarshal(payload, &payloadMessage); err != nil {
-			log.Printf("Error parsing payload (neither protobuf nor JSON): %v", err)
+		if err := json.Unmarshal(publish.Payload, &payloadMessage); err != nil {
+			log.Printf("Error parsing payload on %s (neither protobuf nor JSON): %v", topic, err)
 			return
 		}
-		metrics = payloadMessage.Metrics
+		msg.timestamp = payloadMessage.Timestamp
+		for _, m := range payloadMessage.Metrics {
+			msg.metrics = append(msg.metrics, protobuf.DecodedMetric{
+				Name:         m.Name,
+				Alias:        m.Alias,
+				DataType:     domain.ParseMetricDataType(m.DataType),
+				Value:        m.Value,
+				Timestamp:    m.Timestamp,
+				IsHistorical: m.IsHistorical,
+				IsNull:       m.Value == nil,
+			})
+		}
 	}
 
-	switch messageType {
-	case NBIRTH:
-		err := c.HandleNodeBirth(groupID, nodeID)
-		if err != nil {
-			log.Printf("Error handling node birth: %v", err)
-		}
-	case NDEATH:
-		err := c.HandleNodeDeath(groupID, nodeID)
-		if err != nil {
-			log.Printf("Error handling node death: %v", err)
-		}
-	case DBIRTH:
-		err := c.HandleDeviceBirth(groupID, nodeID, deviceID)
-		if err != nil {
-			log.Printf("Error handling device birth: %v", err)
-		}
-		c.processMetrics(groupID, nodeID, deviceID, metrics)
-	case DDEATH:
-		err := c.HandleDeviceDeath(groupID, nodeID, deviceID)
-		if err != nil {
-			log.Printf("Error handling device death: %v", err)
-		}
-	case DDATA:
-		c.processMetrics(groupID, nodeID, deviceID, metrics)
-	case NCMD, DCMD:
-		// Host application ignores its own commands or commands from other hosts
-		log.Printf("Ignoring command message %s on topic %s", messageType, topic)
-	default:
-		if messageType != "STATE" {
-			log.Printf("Unknown or unhandled message type: %s on topic %s", messageType, topic)
-		}
-	}
+	c.handleInbound(msg)
 }
 
-// HandleNodeBirth handles a node birth event
+// HandleNodeBirth marks a node online (without session data; used by
+// callers outside the MQTT path).
 func (c *SparkplugClient) HandleNodeBirth(groupID, nodeID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	node, err := c.nodeRepository.FindByGroupAndNodeID(groupID, nodeID)
 	if err != nil {
 		if !c.autoDiscoverable {
-			// Skip unknown nodes when auto-discovery disabled
 			return nil
 		}
 		node = domain.NewNode(groupID, nodeID)
 	}
-
 	node.UpdateStatus(domain.NodeStatusOnline)
 	if err := c.nodeRepository.Save(node); err != nil {
 		return err
 	}
-
-	if err := c.metricsPublisher.PublishNodeUpdate(node); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// HandleNodeDeath handles a node death event
-func (c *SparkplugClient) HandleNodeDeath(groupID, nodeID string) error {
-	node, err := c.nodeRepository.FindByGroupAndNodeID(groupID, nodeID)
-	if err != nil {
-		return err
-	}
-
-	node.UpdateStatus(domain.NodeStatusOffline)
-	if err := c.nodeRepository.Save(node); err != nil {
-		return err
-	}
-
-	devices, err := c.deviceRepository.FindByNodeID(node.ID)
-	if err != nil {
-		return err
-	}
-
-	for _, device := range devices {
-		device.UpdateStatus(domain.DeviceStatusOffline)
-		if err := c.deviceRepository.Save(device); err != nil {
-			return err
-		}
-		if err := c.metricsPublisher.PublishDeviceUpdate(device); err != nil {
-			return err
-		}
-	}
-
-	metrics, err := c.metricRepository.FindByNodeID(nodeID)
-	if err != nil {
-		return err
-	}
-	for _, m := range metrics {
-		m.UpdateQuality(domain.MetricQualityStale)
-		if err := c.metricRepository.Save(m); err != nil {
-			return err
-		}
-		if err := c.metricsPublisher.PublishMetricUpdate(m); err != nil {
-			return err
-		}
-	}
-
 	return c.metricsPublisher.PublishNodeUpdate(node)
 }
 
-// HandleDeviceBirth handles a device birth event
+// HandleNodeDeath marks a node, its devices and metrics offline/stale.
+func (c *SparkplugClient) HandleNodeDeath(groupID, nodeID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	delete(c.sessions, nodeKey{groupID, nodeID})
+	return c.markNodeOffline(groupID, nodeID)
+}
+
+// HandleDeviceBirth marks a device online.
 func (c *SparkplugClient) HandleDeviceBirth(groupID, nodeID, deviceID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	node, err := c.nodeRepository.FindByGroupAndNodeID(groupID, nodeID)
 	if err != nil {
 		node = domain.NewNode(groupID, nodeID)
 		node.UpdateStatus(domain.NodeStatusOnline)
-		if err := c.nodeRepository.Save(node); err != nil {
-			return err
-		}
-		log.Printf("Device %s has been successfully registered.", deviceID)
 	}
-
 	device, err := c.deviceRepository.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
 	if err != nil {
 		device = domain.NewDevice(groupID, nodeID, deviceID)
 	}
-
 	device.UpdateStatus(domain.DeviceStatusOnline)
 	if err := c.deviceRepository.Save(device); err != nil {
 		return err
 	}
-	log.Printf("Device %s has come online in node %s of group %s", deviceID, nodeID, groupID)
-
 	node.AddDevice(device.ID)
 	if err := c.nodeRepository.Save(node); err != nil {
 		return err
 	}
-	log.Printf("Node %s has been updated with device %s", nodeID, deviceID)
-
-	if err := c.metricsPublisher.PublishDeviceUpdate(device); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-// HandleDeviceDeath handles a device death event
-func (c *SparkplugClient) HandleDeviceDeath(groupID, nodeID, deviceID string) error {
-	device, err := c.deviceRepository.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
-	if err != nil {
-		return err
-	}
-
-	device.UpdateStatus(domain.DeviceStatusOffline)
-	if err := c.deviceRepository.Save(device); err != nil {
-		return err
-	}
-
 	return c.metricsPublisher.PublishDeviceUpdate(device)
 }
 
-// HandleMetricUpdate handles a metric update
+// HandleDeviceDeath marks a device offline and its metrics stale.
+func (c *SparkplugClient) HandleDeviceDeath(groupID, nodeID, deviceID string) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.markDeviceOffline(groupID, nodeID, deviceID)
+}
+
+// HandleMetricUpdate stores a current value for a device metric.
 func (c *SparkplugClient) HandleMetricUpdate(groupID, nodeID, deviceID, name string, dataType domain.MetricDataType, value any) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
 	device, err := c.deviceRepository.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
 	if err != nil {
 		return err
 	}
-
-	metric, err := c.metricRepository.FindByName(device.ID, name)
-	if err != nil {
+	k := metricKey{groupID, nodeID, deviceID, name}
+	metric := c.lookupMetric(k)
+	if metric == nil {
 		metric = domain.NewMetric(groupID, nodeID, deviceID, name, dataType, value)
+		c.metricIndex[k] = metric
 		device.AddMetric(metric.ID)
 		if err := c.deviceRepository.Save(device); err != nil {
 			return err
@@ -568,79 +474,10 @@ func (c *SparkplugClient) HandleMetricUpdate(groupID, nodeID, deviceID, name str
 	} else {
 		metric.UpdateValue(value)
 	}
-
 	if err := c.metricRepository.Save(metric); err != nil {
 		return err
 	}
-
-	return c.metricsPublisher.PublishMetricUpdate(metric)
-}
-
-// processMetrics processes metrics from a DDATA message
-func (c *SparkplugClient) processMetrics(groupID, nodeID, deviceID string, metrics []ports.MetricPayload) {
-	// Check if device exists before processing metrics to avoid multiple errors and request rebirth if needed
-	if deviceID != "" {
-		_, err := c.deviceRepository.FindByGroupNodeAndDeviceID(groupID, nodeID, deviceID)
-		if err != nil {
-			log.Printf("Device %s/%s/%s not found during DDATA processing", groupID, nodeID, deviceID)
-			if c.autoDiscoverable {
-				log.Printf("Auto-discovery enabled. Requesting Node Rebirth for %s/%s to discover device", groupID, nodeID)
-				if err := c.SendNodeRebirthCommand(groupID, nodeID); err != nil {
-					log.Printf("Failed to send Node Rebirth command: %v", err)
-				}
-			}
-			return
-		}
-	}
-
-	for _, metricPayload := range metrics {
-		dataType := mapDataType(metricPayload.DataType)
-		err := c.HandleMetricUpdate(
-			groupID,
-			nodeID,
-			deviceID,
-			metricPayload.Name,
-			dataType,
-			metricPayload.Value,
-		)
-		if err != nil {
-			log.Printf("Error handling metric update: %v", err)
-		}
-	}
-}
-
-// mapDataType maps the string data type to the domain MetricDataType
-func mapDataType(dataType string) domain.MetricDataType {
-	switch dataType {
-	case "Int8":
-		return domain.MetricDataTypeInt8
-	case "Int16":
-		return domain.MetricDataTypeInt16
-	case "Int32":
-		return domain.MetricDataTypeInt32
-	case "Int64":
-		return domain.MetricDataTypeInt64
-	case "UInt8":
-		return domain.MetricDataTypeUInt8
-	case "UInt16":
-		return domain.MetricDataTypeUInt16
-	case "UInt32":
-		return domain.MetricDataTypeUInt32
-	case "UInt64":
-		return domain.MetricDataTypeUInt64
-	case "Float":
-		return domain.MetricDataTypeFloat
-	case "Double":
-		return domain.MetricDataTypeDouble
-	case "Boolean":
-		return domain.MetricDataTypeBoolean
-	case "String":
-		return domain.MetricDataTypeString
-	case "Bytes":
-		return domain.MetricDataTypeBytes
-	default:
-		return domain.MetricDataTypeUnknown
-	}
+	return c.metricsPublisher.PublishMetricUpdate(metric.Clone())
 }
 
 // SendNodeCommand sends a command to a node using the connection manager

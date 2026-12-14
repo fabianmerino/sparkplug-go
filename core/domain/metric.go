@@ -73,6 +73,22 @@ func (m *Metric) UpdateValue(value any) {
 	m.Quality = MetricQualityGood // Assume new value means good quality
 }
 
+// ApplySample sets a sample captured at ts. A sample older than the
+// current value is ignored (it returns false), so a late or replayed
+// (historical) sample never overwrites newer data.
+func (m *Metric) ApplySample(value any, ts time.Time) bool {
+	if ts.IsZero() {
+		ts = time.Now()
+	}
+	if ts.Before(m.Timestamp) {
+		return false
+	}
+	m.Value = value
+	m.Timestamp = ts
+	m.Quality = MetricQualityGood
+	return true
+}
+
 // UpdateQuality updates the quality of the metric
 func (m *Metric) UpdateQuality(quality MetricQuality) {
 	m.Quality = quality
@@ -120,4 +136,11 @@ func ParseMetricDataType(name string) MetricDataType {
 	default:
 		return MetricDataTypeUnknown
 	}
+}
+
+// Clone returns a copy of the metric (the value is copied shallowly; values
+// are scalars or immutable).
+func (m *Metric) Clone() *Metric {
+	c := *m
+	return &c
 }

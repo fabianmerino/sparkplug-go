@@ -26,7 +26,7 @@ func NewMemoryNodeRepository() *MemoryNodeRepository {
 func (r *MemoryNodeRepository) Save(node *domain.Node) error {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
-	r.nodes[node.ID] = node
+	r.nodes[node.ID] = node.Clone()
 	return nil
 }
 
@@ -39,7 +39,7 @@ func (r *MemoryNodeRepository) FindByID(id string) (*domain.Node, error) {
 	if !exists {
 		return nil, errors.New("node not found")
 	}
-	return node, nil
+	return node.Clone(), nil
 }
 
 // FindByGroupAndNodeID retrieves a node by its group ID and node ID
@@ -49,7 +49,7 @@ func (r *MemoryNodeRepository) FindByGroupAndNodeID(groupID, nodeID string) (*do
 
 	for _, node := range r.nodes {
 		if node.GroupID == groupID && node.NodeID == nodeID {
-			return node, nil
+			return node.Clone(), nil
 		}
 	}
 	return nil, errors.New("node not found")
@@ -62,7 +62,7 @@ func (r *MemoryNodeRepository) FindAll() ([]*domain.Node, error) {
 
 	nodes := make([]*domain.Node, 0, len(r.nodes))
 	for _, node := range r.nodes {
-		nodes = append(nodes, node)
+		nodes = append(nodes, node.Clone())
 	}
 	return nodes, nil
 }

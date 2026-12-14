@@ -26,7 +26,7 @@ func NewMemoryDeviceRepository() *MemoryDeviceRepository {
 func (r *MemoryDeviceRepository) Save(device *domain.Device) error {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
-	r.devices[device.ID] = device
+	r.devices[device.ID] = device.Clone()
 	return nil
 }
 
@@ -39,7 +39,7 @@ func (r *MemoryDeviceRepository) FindByID(id string) (*domain.Device, error) {
 	if !exists {
 		return nil, errors.New("device not found")
 	}
-	return device, nil
+	return device.Clone(), nil
 }
 
 // FindByGroupNodeAndDeviceID retrieves a device by its group ID, node ID, and device ID
@@ -49,7 +49,7 @@ func (r *MemoryDeviceRepository) FindByGroupNodeAndDeviceID(groupID, nodeID, dev
 
 	for _, device := range r.devices {
 		if device.GroupID == groupID && device.NodeID == nodeID && device.DeviceID == deviceID {
-			return device, nil
+			return device.Clone(), nil
 		}
 	}
 	return nil, errors.New("device not found")
@@ -63,7 +63,7 @@ func (r *MemoryDeviceRepository) FindByNodeID(nodeID string) ([]*domain.Device, 
 	var devices []*domain.Device
 	for _, device := range r.devices {
 		if device.NodeID == nodeID {
-			devices = append(devices, device)
+			devices = append(devices, device.Clone())
 		}
 	}
 	return devices, nil
@@ -76,7 +76,7 @@ func (r *MemoryDeviceRepository) FindAll() ([]*domain.Device, error) {
 
 	devices := make([]*domain.Device, 0, len(r.devices))
 	for _, device := range r.devices {
-		devices = append(devices, device)
+		devices = append(devices, device.Clone())
 	}
 	return devices, nil
 }

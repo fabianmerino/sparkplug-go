@@ -6,7 +6,6 @@ import (
 	"time"
 
 	"github.com/fabianmerino/sparkplug-go/core/domain"
-	"github.com/fabianmerino/sparkplug-go/core/ports"
 )
 
 // RebirthManager handles sending Node Control/Rebirth commands to Edge Nodes
@@ -52,16 +51,9 @@ func (m *RebirthManager) RequestRebirthForNode(groupID, nodeID string) error {
 	// According to Sparkplug spec, to trigger a rebirth, send a Node Control message
 	// Topic: spBv1.0/[Group ID]/NCMD/[Edge Node ID]
 	// Payload: {"metrics":[{"name":"Node Control/Rebirth","dataType":"Boolean","value":true}]}
-	metrics := []ports.MetricPayload{
-		{
-			Name:     "Node Control/Rebirth",
-			DataType: "Boolean",
-			Value:    true,
-		},
-	}
-
-	// Send command using the Sparkplug client
-	return m.sparkplugClient.SendNodeCommand(groupID, nodeID, metrics)
+	// Unlike SendNodeCommand this does not require the node to be online:
+	// stale and offline nodes are exactly the ones that need a rebirth.
+	return m.sparkplugClient.SendNodeRebirthCommand(groupID, nodeID)
 }
 
 // StartRebirthScheduler starts a scheduler that periodically requests rebirth for stale nodes

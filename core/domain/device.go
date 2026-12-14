@@ -75,3 +75,10 @@ func (d *Device) RemoveMetric(metricID string) {
 	}
 	d.Metrics = metrics
 }
+
+// Clone returns a deep copy of the device.
+func (d *Device) Clone() *Device {
+	c := *d
+	c.Metrics = append([]string(nil), d.Metrics...)
+	return &c
+}
