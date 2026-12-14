@@ -336,6 +336,12 @@ func (c *SparkplugClient) stateMessageHandler(publish *paho.Publish) {
 	ts, online, shuttingDown := c.stateTS, c.online, c.shuttingDown
 	c.mu.Unlock()
 	if !state.Online && online && !shuttingDown {
+		if state.Timestamp == ts {
+			// The broker published this session's own will: the connection
+			// is going down, and onConnectionUp publishes a new STATE birth.
+			log.Printf("Host: broker published this session's STATE will; awaiting reconnection")
+			return
+		}
 		log.Printf("Host: own STATE reported offline (timestamp %d); republishing STATE birth", state.Timestamp)
 		go c.publishStateMessage(true, ts)
 	}

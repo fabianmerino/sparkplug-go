@@ -328,6 +328,20 @@ func TestHost_RepublishesStateWhenDeclaredOffline(t *testing.T) {
 	})
 }
 
+// The broker publishing this session's own will (same timestamp) means the
+// connection is going down: the STATE birth is renewed by the reconnection,
+// not republished with the old timestamp.
+func TestHost_OwnWillIsNotAnsweredWithOldBirth(t *testing.T) {
+	f := startHost(t)
+	ts := stateMessages(f.broker.Messages(), true)[0].Timestamp
+	f.broker.Reset()
+
+	payload, _ := json.Marshal(StatePayload{Online: false, Timestamp: ts})
+	require.NoError(t, f.broker.Publish("spBv1.0/STATE/HostApp", payload, true))
+	time.Sleep(300 * time.Millisecond)
+	assert.Empty(t, stateMessages(f.broker.Messages(), true))
+}
+
 func TestHost_GracefulDisconnectPublishesMatchingStateDeath(t *testing.T) {
 	f := startHost(t)
 	ts := stateMessages(f.broker.Messages(), true)[0].Timestamp

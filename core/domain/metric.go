@@ -75,12 +75,15 @@ func (m *Metric) UpdateValue(value any) {
 
 // ApplySample sets a sample captured at ts. A sample older than the
 // current value is ignored (it returns false), so a late or replayed
-// (historical) sample never overwrites newer data.
+// (historical) sample never overwrites newer data. A null current value (for
+// example a metric declared in a birth before its source was read) carries no
+// data, so any sample replaces it even if it was captured earlier: a device
+// reports its source timestamp, which can predate the birth.
 func (m *Metric) ApplySample(value any, ts time.Time) bool {
 	if ts.IsZero() {
 		ts = time.Now()
 	}
-	if ts.Before(m.Timestamp) {
+	if m.Value != nil && ts.Before(m.Timestamp) {
 		return false
 	}
 	m.Value = value
