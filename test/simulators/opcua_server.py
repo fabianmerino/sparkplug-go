@@ -1,5 +1,7 @@
 # OPC-UA Server Simulator
 # Requiere: pip install asyncua
+# Los NodeIds son strings (ns=<idx>;s=SIDESAL.despacho.<Nombre>), como en
+# config/opcua_devices.yaml.
 
 import asyncio
 import random
@@ -40,8 +42,7 @@ async def main():
 
     # Variable Boolean
     alcohol_ft02 = await despacho.add_variable(
-        idx,
-        "ALCOHOL_FT02_TOTAL",
+        ua.NodeId("SIDESAL.despacho.ALCOHOL_FT02_TOTAL", idx), "ALCOHOL_FT02_TOTAL",
         True
     )
     await alcohol_ft02.set_writable()
@@ -49,27 +50,30 @@ async def main():
 
     # Variable Int32/UInt32
     estacion_comando = await despacho.add_variable(
-        idx,
-        "ESTACION_A_COMANDO_ACCION",
+        ua.NodeId("SIDESAL.despacho.ESTACION_A_COMANDO_ACCION", idx), "ESTACION_A_COMANDO_ACCION",
         ua.Variant(0, ua.VariantType.UInt32)
     )
     await estacion_comando.set_writable()
     print(f"  ✓ ns={idx};s=SIDESAL.despacho.ESTACION_A_COMANDO_ACCION (UInt32)")
 
     # Variables adicionales para pruebas
-    temperature = await despacho.add_variable(idx, "Temperature", 25.5)
+    temperature = await despacho.add_variable(
+        ua.NodeId("SIDESAL.despacho.Temperature", idx), "Temperature", 25.5)
     await temperature.set_writable()
     print(f"  ✓ ns={idx};s=SIDESAL.despacho.Temperature (Double)")
 
-    pressure = await despacho.add_variable(idx, "Pressure", 101.325)
+    pressure = await despacho.add_variable(
+        ua.NodeId("SIDESAL.despacho.Pressure", idx), "Pressure", 101.325)
     await pressure.set_writable()
     print(f"  ✓ ns={idx};s=SIDESAL.despacho.Pressure (Double)")
 
-    flow_rate = await despacho.add_variable(idx, "FlowRate", 150.0)
+    flow_rate = await despacho.add_variable(
+        ua.NodeId("SIDESAL.despacho.FlowRate", idx), "FlowRate", 150.0)
     await flow_rate.set_writable()
     print(f"  ✓ ns={idx};s=SIDESAL.despacho.FlowRate (Double)")
 
-    status = await despacho.add_variable(idx, "Status", "Running")
+    status = await despacho.add_variable(
+        ua.NodeId("SIDESAL.despacho.Status", idx), "Status", "Running")
     await status.set_writable()
     print(f"  ✓ ns={idx};s=SIDESAL.despacho.Status (String)")
 
@@ -100,7 +104,7 @@ async def main():
 
             # Incrementar contador
             counter += 1
-            await estacion_comando.write_value(counter)
+            await estacion_comando.write_value(ua.Variant(counter, ua.VariantType.UInt32))
 
             if counter % 10 == 0:
                 print(f"Values updated (cycle {counter})")

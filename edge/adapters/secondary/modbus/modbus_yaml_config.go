@@ -5,8 +5,8 @@ import (
 	"os"
 	"time"
 
-	"github.com/fabianmerino/sparkplug-go/core/domain"
 	"github.com/fabianmerino/sparkplug-go/core/ports"
+	"github.com/go-playground/validator/v10"
 	"gopkg.in/yaml.v3"
 )
 
@@ -53,7 +53,7 @@ type ModbusRegister struct {
 	Name        string   `yaml:"name" validate:"required"`
 	Address     []uint16 `yaml:"address" validate:"required,min=1"`
 	ByteOrder   string   `yaml:"byte_order" validate:"omitempty,oneof=AB BA ABCD CDAB BADC DCBA"`
-	DataType    string   `yaml:"data_type" validate:"required,oneof=INT16 UINT16 INT32 UINT32 FLOAT32 FIXED UFIXED STRING FLOAT32-IEEE"`
+	DataType    string   `yaml:"data_type" validate:"required,oneof=INT16 UINT16 INT32 UINT32 FLOAT32 FIXED UFIXED STRING FLOAT32-IEEE BOOL8 BOOLEAN"`
 	Scale       float64  `yaml:"scale"`
 	Unit        string   `yaml:"unit"`
 	Writable    bool     `yaml:"writable"`
@@ -121,12 +121,30 @@ func LoadModbusConfig(configPath string) (*ModbusFileConfig, error) {
 	return &config, nil
 }
 
-// Validate validates the Modbus configuration
+// Validate validates the Modbus configuration: struct rules, unique device
+// IDs and unique metric names per device.
 func (c *ModbusFileConfig) Validate() error {
-	// Basic validation is handled by struct tags and LoadModbusConfig
-	// Additional custom validation can be added here
 	if len(c.Devices) == 0 {
 		return fmt.Errorf("no devices configured")
+	}
+	if err := validator.New().Struct(c); err != nil {
+		return err
+	}
+	ids := make(map[string]bool, len(c.Devices))
+	for _, dev := range c.Devices {
+		if ids[dev.ID] {
+			return fmt.Errorf("duplicate device id %q", dev.ID)
+		}
+		ids[dev.ID] = true
+		names := map[string]bool{}
+		for _, group := range [][]ModbusRegister{dev.Registers.DiscreteInputs, dev.Registers.Coils, dev.Registers.InputRegisters, dev.Registers.HoldingRegisters} {
+			for _, reg := range group {
+				if names[reg.Name] {
+					return fmt.Errorf("device %s: duplicate register name %q", dev.ID, reg.Name)
+				}
+				names[reg.Name] = true
+			}
+		}
 	}
 	return nil
 }
@@ -154,7 +172,7 @@ func (d *ModbusDevice) ToDeviceInfo() ports.DeviceInfo {
 	for _, reg := range d.Registers.DiscreteInputs {
 		metrics = append(metrics, ports.MetricInfo{
 			Name:        reg.Name,
-			DataType:    "Boolean",
+			DataType:    sparkplugType(reg, true),
 			Address:     fmt.Sprintf("%v", reg.Address),
 			Unit:        reg.Unit,
 			Description: reg.Description,
@@ -166,7 +184,7 @@ func (d *ModbusDevice) ToDeviceInfo() ports.DeviceInfo {
 	for _, reg := range d.Registers.Coils {
 		metrics = append(metrics, ports.MetricInfo{
 			Name:        reg.Name,
-			DataType:    domain.MetricDataTypeBoolean,
+			DataType:    sparkplugType(reg, true),
 			Address:     fmt.Sprintf("%v", reg.Address),
 			Unit:        reg.Unit,
 			Description: reg.Description,
@@ -178,7 +196,7 @@ func (d *ModbusDevice) ToDeviceInfo() ports.DeviceInfo {
 	for _, reg := range d.Registers.InputRegisters {
 		metrics = append(metrics, ports.MetricInfo{
 			Name:        reg.Name,
-			DataType:    domain.MetricDataType(reg.DataType),
+			DataType:    sparkplugType(reg, false),
 			Address:     fmt.Sprintf("%v", reg.Address),
 			Unit:        reg.Unit,
 			Description: reg.Description,
@@ -190,7 +208,7 @@ func (d *ModbusDevice) ToDeviceInfo() ports.DeviceInfo {
 	for _, reg := range d.Registers.HoldingRegisters {
 		metrics = append(metrics, ports.MetricInfo{
 			Name:        reg.Name,
-			DataType:    domain.MetricDataType(reg.DataType),
+			DataType:    sparkplugType(reg, false),
 			Address:     fmt.Sprintf("%v", reg.Address),
 			Unit:        reg.Unit,
 			Description: reg.Description,

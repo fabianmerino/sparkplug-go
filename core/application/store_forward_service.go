@@ -26,6 +26,11 @@ type StoreForwardService struct {
 
 // NewStoreForwardService wraps inner with store & forward buffering and
 // starts the background flusher.
+//
+// Deprecated: the Edge Node uses
+// github.com/fabianmerino/sparkplug-go/edge/application/storeforward. This
+// service is kept for compatibility and will be removed in a future core
+// release.
 func NewStoreForwardService(
 	inner ports.EdgeNodeService,
 	buffer ports.MetricBuffer,

@@ -31,6 +31,23 @@ devices:
         unit: ""
         writable: true
 
+      # Served by test/simulators/opcua_server.py
+      - name: temperature
+        node_id: "s=SIDESAL.despacho.Temperature"
+        data_type: Double
+        unit: "C"
+        writable: true
+
+      - name: pressure
+        node_id: "s=SIDESAL.despacho.Pressure"
+        data_type: Double
+        unit: "kPa"
+
+      - name: status
+        node_id: "s=SIDESAL.despacho.Status"
+        data_type: String
+        writable: true
+
       # - name: uint32_value
       #   node_id: "s=Demo.Static.Scalar.UInt32"
       #   data_type: Uint32

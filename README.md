@@ -39,110 +39,135 @@ La aplicación utiliza arquitectura hexagonal (puertos y adaptadores) para separ
 - **Puertos**: Interfaces para interactuar con el dominio
 - **Adaptadores**: Implementaciones concretas de los puertos
 
-### Estructura de Directorios
+### Módulos
+
+El repositorio es un workspace de Go (`go.work`) con cuatro módulos:
 
 ```
 .
-├── cmd
-│   ├── sparkplug-host       # Host Application (Primary)
-│   └── edge-node            # Edge Node Application
-├── config                   # Archivos de configuración
-│   ├── config.yaml          # Configuración unificada
-│   ├── modbus_devices.yaml  # Configuración de dispositivos Modbus
-│   └── opcua_devices.yaml   # Configuración de dispositivos OPC-UA
-├── data                     # Datos persistentes (BBolt)
-├── docs                     # Documentación
-│   └── DRIVER_ARCHITECTURE.md  # Guía de arquitectura de drivers
-├── internal
-│   ├── config               # Manejo de configuración
-│   ├── core                 # Capa de dominio
-│   │   ├── domain           # Modelos de dominio
-│   │   └── ports            # Interfaces (puertos)
-│   │       └── drivers.go   # IndustrialDriver interface
-│   └── adapters             # Implementaciones de adaptadores
-│       ├── primary          # Adaptadores de entrada (API, WebSockets)
-│       │   ├── rest
-│       │   └── websocket
-│       └── secondary        # Adaptadores de salida
-│           ├── mqtt         # Cliente MQTT para Sparkplug
-│           ├── storage      # Persistencia (BBolt y memoria)
-│           ├── drivers      # Factory pattern y hot-reload
-│           ├── modbus       # Driver Modbus TCP/RTU
-│           ├── opcua        # Driver OPC-UA
-│           └── dnp3         # Driver DNP3 (SCADA)
-└── go.mod                   # Dependencias Go
+├── core/            # Dominio, puertos, cliente MQTT Sparkplug (host y edge),
+│                    # almacenamiento (BBolt/memoria), configuración, protobuf
+│   └── testutil/mqtttest  # Broker MQTT en proceso para pruebas de integración
+├── host/            # Primary Host Application: REST (Gin), WebSocket
+│   └── cmd/sparkplug-host
+├── edge/            # Edge Node: drivers industriales, sesión Sparkplug,
+│   │                # ciclo de vida de drivers, store & forward
+│   └── cmd/edge-node
+├── config-server/   # Servidor de administración de configuración (GoFr) + dashboard
+│   └── cmd/config-server
+├── config/          # config.example.yaml y archivos de dispositivos
+├── test/simulators/ # Simuladores Modbus, OPC-UA, DNP3 y S7
+└── docs/            # Arquitectura de drivers, pruebas, ADRs
 ```
+
+Cada servicio (`host`, `edge`, `config-server`) fija en su `go.mod` una versión publicada de `core`. En desarrollo local `go.work` hace que se use la copia local de `core`; en CI cada módulo se valida además de forma aislada (`GOWORK=off`).
 
 ## Requisitos
 
-- Go 1.21 o superior
-- Acceso a un broker MQTT
+- Go 1.26 o superior
+- Un broker MQTT 3.1.1/5 (por ejemplo Mosquitto)
+- Docker (opcional)
 
-## Instalación
+## Instalación y compilación
 
-1. Clonar el repositorio:
 ```bash
 git clone https://github.com/fabianmerino/sparkplug-go.git
-cd sparkplug-host-app
+cd sparkplug-go
+make build        # build/sparkplug-host, build/edge-node, build/config-server
 ```
 
-2. Compilar la aplicación:
+Objetivos útiles del `Makefile`:
+
+| Objetivo | Descripción |
+|---|---|
+| `make build` | Compila los tres binarios en `build/` |
+| `make run` / `run-edge` / `run-config-server` | Compila y ejecuta cada servicio |
+| `make test` / `make test-race` | Pruebas de los cuatro módulos (con el workspace) |
+| `make verify` | Igual que CI: cada módulo con `GOWORK=off` (mod verify, build, vet, test) |
+| `make fmt` / `make fmt-check` / `make vet` | Formato y análisis estático |
+| `make tidy` | `go mod tidy` en cada módulo |
+| `make docker-build` / `make docker-run` | Imagen del Primary Host |
+
+### Publicar una nueva versión de `core`
+
+Los servicios dependen de una versión etiquetada de `core`. Cuando un cambio en `core` deba ser consumido:
+
+1. Fusionar el cambio en `main`.
+2. Etiquetar el módulo: `git tag core/vX.Y.Z && git push origin core/vX.Y.Z`.
+3. En cada servicio: `cd host && GOWORK=off go get github.com/fabianmerino/sparkplug-go/core@vX.Y.Z && GOWORK=off go mod tidy` (igual para `edge` y `config-server`).
+4. `make verify` y commit de los `go.mod`/`go.sum`.
+
+### Docker
+
 ```bash
-go build -o sparkplug-host ./cmd/sparkplug-host
+make docker-build
+docker run --rm -p 8080:8080 \
+  -e SPARKPLUG_MQTT_BROKER_URL=tcp://broker:1883 \
+  -v $(pwd)/data:/app/data sparkplug-host:latest
 ```
+
+La imagen incluye `config/config.example.yaml` como configuración por defecto; cualquier valor puede sobrescribirse con variables de entorno o montando otro archivo y apuntando `SPARKPLUG_CONFIG_FILE` a él.
 
 ## Configuración
 
-La aplicación se puede configurar de tres formas:
+La aplicación se puede configurar de tres formas (de mayor a menor prioridad):
 
-1. **Archivo config.yaml**: Se busca en los siguientes directorios en orden:
-   - `./config/config.yaml` (directorio actual)
-   - `/etc/sparkplug-host-app/config.yaml` (directorio del sistema)
-
-2. **Variables de entorno**:
+1. **Argumentos de línea de comandos**
+2. **Variables de entorno** (prefijo `SPARKPLUG_`):
+   - `SPARKPLUG_CONFIG_FILE`: Ruta explícita al archivo de configuración
    - `SPARKPLUG_SERVER_PORT`: Puerto del servidor HTTP
    - `SPARKPLUG_MQTT_BROKER_URL`: URL del broker MQTT
    - `SPARKPLUG_MQTT_CLIENT_ID`: ID de cliente MQTT
-   - `SPARKPLUG_MQTT_USERNAME`: Usuario para conexión MQTT
-   - `SPARKPLUG_MQTT_PASSWORD`: Contraseña para conexión MQTT
+   - `SPARKPLUG_MQTT_USERNAME` / `SPARKPLUG_MQTT_PASSWORD`: Credenciales MQTT
    - `SPARKPLUG_MQTT_QOS`: Calidad de servicio (0, 1 o 2)
-   - `SPARKPLUG_STORAGE_TYPE`: Tipo de almacenamiento ("bbolt" o "memory")
+   - `SPARKPLUG_STORAGE_TYPE`: Tipo de almacenamiento (`bbolt` o `memory`)
    - `SPARKPLUG_STORAGE_PATH`: Ruta al archivo de base de datos BBolt
    - `SPARKPLUG_STORAGE_STALE_THRESHOLD`: Tiempo para marcar como STALE
    - `SPARKPLUG_GROUP_ID`: ID de grupo Sparkplug
-   - `SPARKPLUG_EDGE_NODE_ID`: ID de nodo Edge para el host primario
-   - `SPARKPLUG_HOST_APP_ID`: ID único para esta instancia de la aplicación host
-   - `SPARKPLUG_AUTO_DISCOVERABLE`: Habilita el descubrimiento automático de nodos (`true` o `false`)
-
-3. **Argumentos de línea de comandos** (se prioriza sobre las opciones anteriores)
+   - `SPARKPLUG_EDGE_NODE_ID`: ID del Edge Node
+   - `SPARKPLUG_HOST_APP_ID`: ID único de esta instancia del Primary Host (topic `spBv1.0/STATE/<id>`)
+   - `SPARKPLUG_AUTO_DISCOVERABLE`: Descubrimiento automático de nodos (`true`/`false`)
+   - `SPARKPLUG_EDGE_NODE_ENABLED`, `SPARKPLUG_EDGE_NODE_HOT_RELOAD`
+   - `SPARKPLUG_STORE_FORWARD_ENABLED`, `SPARKPLUG_STORE_FORWARD_PATH`, `SPARKPLUG_STORE_FORWARD_MAX_MESSAGES`, `SPARKPLUG_STORE_FORWARD_FLUSH_INTERVAL`
+3. **Archivo `config.yaml`**, buscado en `./config/` y `/etc/sparkplug-host-app/`. Ver [config/config.example.yaml](config/config.example.yaml).
 
 ## Uso
 
 ### Host Application
 
-Ejecutar el Host Application (Primary):
-
 ```bash
-.\build\sparkplug-host.exe
-# or
 make run
+# o
+./build/sparkplug-host
 ```
+
+El Primary Host cumple el ciclo de vida de Sparkplug 3.0: publica `STATE` retenido (JSON `{online,timestamp}`) con *will*, valida `bdSeq` y `seq` por nodo, resuelve aliases y solicita *rebirth* cuando detecta huecos de secuencia, sesiones desconocidas o aliases no registrados.
 
 ### Edge Node
 
-Ejecutar el Edge Node con drivers configurados:
+```bash
+make run-edge
+# o
+./build/edge-node
+```
+
+Los drivers se habilitan en `edge_node.drivers` del `config.yaml`; cada uno apunta a su archivo de dispositivos. Con `edge_node.hot_reload: true` los cambios de esos archivos se aplican sin reiniciar. El estado de cada driver se publica como métricas del nodo `Drivers/<nombre>/{Type,Status,Connected,LastError}`.
+
+### Servidor de configuración
 
 ```bash
-.\build\edge-node.exe
+make run-config-server
 ```
 
 ### Protocolos Soportados
 
 El Edge Node soporta múltiples protocolos industriales:
 
-- **Modbus TCP/RTU**: Comunicación con PLCs y dispositivos industriales
-- **OPC-UA**: Cliente OPC-UA con soporte para múltiples políticas de seguridad
-- **DNP3**: Protocolo SCADA para utilities (stub/esqueleto implementado)
+- **Modbus TCP/RTU**: lectura y escritura (coils, holding registers)
+- **OPC-UA**: cliente con soporte para múltiples políticas de seguridad
+- **Siemens S7**: áreas DB, M, I, Q; bits, enteros, reales y strings; escrituras vía DCMD
+- **OPC-DA**: solo Windows (por ejemplo con KEPServerEX)
+- **DNP3**: maestro por *polling* (integrity poll, escrituras CROB/salida analógica con Direct Operate)
 
 Para habilitar/deshabilitar Edge Node, editar `config/config.yaml`:
 

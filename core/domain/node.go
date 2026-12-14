@@ -74,3 +74,10 @@ func (n *Node) RemoveDevice(deviceID string) {
 	}
 	n.Devices = devices
 }
+
+// Clone returns a deep copy of the node.
+func (n *Node) Clone() *Node {
+	c := *n
+	c.Devices = append([]string(nil), n.Devices...)
+	return &c
+}

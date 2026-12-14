@@ -1,39 +1,40 @@
+# Primary Host image. Built in isolation (GOWORK=off): the host module is
+# compiled against the core version pinned in host/go.mod, as in a release.
 FROM golang:1.26-alpine AS builder
 
-WORKDIR /go/src/app
-
-# Copy source code
-COPY . .
-
-# Build
-WORKDIR /go/src/app/host
+WORKDIR /src
+COPY core/go.mod core/go.sum ./core/
+COPY host/go.mod host/go.sum ./host/
+WORKDIR /src/host
 RUN GOWORK=off go mod download
-RUN CGO_ENABLED=0 GOOS=linux GOWORK=off go build -o /go/bin/sparkplug-host ./cmd/sparkplug-host
 
-# Final image
-FROM alpine:latest
+WORKDIR /src
+COPY core ./core
+COPY host ./host
+WORKDIR /src/host
+RUN CGO_ENABLED=0 GOOS=linux GOWORK=off go build -trimpath -tags timetzdata -ldflags "-s -w" -o /out/sparkplug-host ./cmd/sparkplug-host
 
-# Add ca-certificates and timezone data
-RUN apk --no-cache add ca-certificates tzdata
+FROM alpine:3.21
 
-# Create directories for config and data
-RUN mkdir -p /app/config /app/data
+# No package installs at runtime: the CA bundle comes from the builder and
+# time zone data is embedded in the binary (-tags timetzdata).
+COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt
+RUN adduser -D -H -u 10001 sparkplug \
+    && mkdir -p /app/config /app/data \
+    && chown sparkplug /app/data
 
-# Copy binary from builder
-COPY --from=builder /go/bin/sparkplug-host /app/sparkplug-host
+COPY --from=builder /out/sparkplug-host /app/sparkplug-host
+# Versioned example configuration; replace it by mounting a file on
+# /app/config/config.yaml or override values with SPARKPLUG_* variables.
+COPY config/config.example.yaml /app/config/config.yaml
 
-# Copy config
-COPY config/config.yaml /app/config/
-
-# Set working directory
 WORKDIR /app
-
-# Expose port
+USER sparkplug
 EXPOSE 8080
+VOLUME ["/app/data"]
 
-# Define environment variables
-ENV SPARKPLUG_SERVER_PORT=8080
-ENV SPARKPLUG_STORAGE_PATH=/app/data/sparkplug.db
+ENV GIN_MODE=release \
+    SPARKPLUG_SERVER_PORT=8080 \
+    SPARKPLUG_STORAGE_PATH=/app/data/sparkplug.db
 
-# Run application
 CMD ["/app/sparkplug-host"]

@@ -49,11 +49,11 @@ func (f *fakeEdgeNode) PublishDeviceData(deviceID string, metrics []ports.Metric
 	return nil
 }
 
-func (f *fakeEdgeNode) Connect() error                                        { return nil }
-func (f *fakeEdgeNode) Disconnect() error                                     { return nil }
-func (f *fakeEdgeNode) PublishNodeBirth() error                               { return nil }
-func (f *fakeEdgeNode) PublishNodeDeath() error                               { return nil }
-func (f *fakeEdgeNode) PublishDeviceDeath(string) error                       { return nil }
+func (f *fakeEdgeNode) Connect() error                                         { return nil }
+func (f *fakeEdgeNode) Disconnect() error                                      { return nil }
+func (f *fakeEdgeNode) PublishNodeBirth() error                                { return nil }
+func (f *fakeEdgeNode) PublishNodeDeath() error                                { return nil }
+func (f *fakeEdgeNode) PublishDeviceDeath(string) error                        { return nil }
 func (f *fakeEdgeNode) PublishDeviceBirth(string, []ports.MetricPayload) error { return nil }
 func (f *fakeEdgeNode) RegisterMetricHandler(func(string, string, string, domain.MetricDataType, any) error) {
 }

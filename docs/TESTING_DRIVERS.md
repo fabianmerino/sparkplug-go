@@ -124,65 +124,19 @@ sudo make install
 ### Opción 2: DNP3 Simulator (Java)
 Descargar [Triangle MicroWorks DNP3 Simulator](https://www.trianglemicroworks.com/products/source-code-libraries/dnp3-scada-library)
 
-### Opción 3: Simulador Simple Go (Mock)
+### Opción 3: Outstation de prueba incluido (Go)
 
-Crear `test/dnp3_mock_server.go`:
-```go
-package main
+El repositorio incluye un outstation DNP3 mínimo basado en `go-dnp3` que
+responde integrity polls y Direct Operate (CROB y salidas analógicas) con los
+puntos de `config/dnp3_devices.yaml`:
 
-import (
-    "log"
-    "net"
-    "time"
-)
-
-func main() {
-    listener, err := net.Listen("tcp", "127.0.0.1:20000")
-    if err != nil {
-        log.Fatalf("Failed to start DNP3 mock server: %v", err)
-    }
-    defer listener.Close()
-
-    log.Println("DNP3 Mock Server listening on 127.0.0.1:20000")
-
-    for {
-        conn, err := listener.Accept()
-        if err != nil {
-            log.Printf("Accept error: %v", err)
-            continue
-        }
-
-        go handleConnection(conn)
-    }
-}
-
-func handleConnection(conn net.Conn) {
-    defer conn.Close()
-    log.Printf("Client connected: %s", conn.RemoteAddr())
-
-    buffer := make([]byte, 1024)
-    for {
-        conn.SetReadDeadline(time.Now().Add(30 * time.Second))
-        n, err := conn.Read(buffer)
-        if err != nil {
-            log.Printf("Connection closed: %v", err)
-            return
-        }
-
-        // Log received data
-        log.Printf("Received %d bytes: %x", n, buffer[:n])
-
-        // TODO: Parse DNP3 frame and respond
-        // For now, just keep connection alive
-    }
-}
-```
-
-Ejecutar:
 ```bash
-cd test
-go run dnp3_mock_server.go
+cd edge
+go run ./tools/dnp3-outstation -listen 127.0.0.1:20000 -address 10
 ```
+
+Ver [test/simulators/README.md](../test/simulators/README.md) para la prueba
+end-to-end completa con los cuatro protocolos.
 
 ## Pruebas del Edge Node
 

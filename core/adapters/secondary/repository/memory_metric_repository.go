@@ -26,7 +26,7 @@ func NewMemoryMetricRepository() *MemoryMetricRepository {
 func (r *MemoryMetricRepository) Save(metric *domain.Metric) error {
 	r.mutex.Lock()
 	defer r.mutex.Unlock()
-	r.metrics[metric.ID] = metric
+	r.metrics[metric.ID] = metric.Clone()
 	return nil
 }
 
@@ -39,7 +39,7 @@ func (r *MemoryMetricRepository) FindByID(id string) (*domain.Metric, error) {
 	if !exists {
 		return nil, errors.New("metric not found")
 	}
-	return metric, nil
+	return metric.Clone(), nil
 }
 
 // FindByDeviceID retrieves all metrics for a device
@@ -50,7 +50,7 @@ func (r *MemoryMetricRepository) FindByDeviceID(deviceID string) ([]*domain.Metr
 	var metrics []*domain.Metric
 	for _, metric := range r.metrics {
 		if metric.DeviceID == deviceID {
-			metrics = append(metrics, metric)
+			metrics = append(metrics, metric.Clone())
 		}
 	}
 	return metrics, nil
@@ -64,7 +64,7 @@ func (r *MemoryMetricRepository) FindByNodeID(nodeID string) ([]*domain.Metric, 
 	var metrics []*domain.Metric
 	for _, metric := range r.metrics {
 		if metric.NodeID == nodeID {
-			metrics = append(metrics, metric)
+			metrics = append(metrics, metric.Clone())
 		}
 	}
 	return metrics, nil
@@ -77,7 +77,7 @@ func (r *MemoryMetricRepository) FindByName(deviceID, name string) (*domain.Metr
 
 	for _, metric := range r.metrics {
 		if metric.DeviceID == deviceID && metric.Name == name {
-			return metric, nil
+			return metric.Clone(), nil
 		}
 	}
 	return nil, errors.New("metric not found")
@@ -90,7 +90,7 @@ func (r *MemoryMetricRepository) FindAll() ([]*domain.Metric, error) {
 
 	metrics := make([]*domain.Metric, 0, len(r.metrics))
 	for _, metric := range r.metrics {
-		metrics = append(metrics, metric)
+		metrics = append(metrics, metric.Clone())
 	}
 	return metrics, nil
 }

@@ -2,7 +2,6 @@ package s7
 
 import (
 	"fmt"
-	"log"
 	"math"
 	"strconv"
 	"strings"
@@ -12,360 +11,166 @@ import (
 	"github.com/robinson/gos7"
 )
 
-// DataChangeEvent represents a data change event from S7 PLC
-type DataChangeEvent struct {
-	DeviceID  string
-	TagName   string
-	Value     interface{}
-	DataType  string
-	Timestamp time.Time
+// areaDB marks a tag stored in a data block (the other areas are defined in
+// s7_address.go).
+const areaDB = 0x84
+
+// plc is the subset of gos7.Client the driver uses; replaced in tests.
+type plc interface {
+	AGReadDB(dbNumber, start, size int, buffer []byte) error
+	AGWriteDB(dbNumber, start, size int, buffer []byte) error
+	AGReadMB(start, size int, buffer []byte) error
+	AGWriteMB(start, size int, buffer []byte) error
+	AGReadEB(start, size int, buffer []byte) error
+	AGWriteEB(start, size int, buffer []byte) error
+	AGReadAB(start, size int, buffer []byte) error
+	AGWriteAB(start, size int, buffer []byte) error
 }
 
-// S7Client handles communication with Siemens S7 PLC
+// plcConn is an open PLC connection.
+type plcConn interface {
+	plc
+	Close() error
+}
+
+// dialFunc opens a connection to a PLC; replaced in tests.
+type dialFunc func(cfg S7PLC) (plcConn, error)
+
+type gos7Conn struct {
+	gos7.Client
+	handler *gos7.TCPClientHandler
+}
+
+func (g *gos7Conn) Close() error { return g.handler.Close() }
+
+func dialGos7(cfg S7PLC) (plcConn, error) {
+	handler := gos7.NewTCPClientHandler(cfg.IP, cfg.Rack, cfg.Slot)
+	handler.Timeout = 5 * time.Second
+	handler.IdleTimeout = 30 * time.Second
+	if err := handler.Connect(); err != nil {
+		return nil, fmt.Errorf("failed to connect to PLC at %s (rack %d, slot %d): %w", cfg.IP, cfg.Rack, cfg.Slot, err)
+	}
+	return &gos7Conn{Client: gos7.NewClient(handler), handler: handler}, nil
+}
+
+// tag is a configured PLC variable, whatever its memory area.
+type tag struct {
+	Name        string
+	DataType    string
+	Area        int // areaDB, areaInputs, areaOutputs or areaMarkers
+	DBNumber    int
+	Start       int  // byte offset
+	Bit         uint // bit number for bool tags when IsBit
+	IsBit       bool
+	Width       int // minimum width implied by the address
+	Length      int // string capacity
+	Writable    bool
+	Address     string
+	Description string
+}
+
+// S7Client reads and writes tags over one PLC connection. Requests are
+// serialized: the gos7 transport is not safe for concurrent use.
 type S7Client struct {
-	config       S7Config
-	client       gos7.Client
-	handler      *gos7.TCPClientHandler
-	connected    bool
-	dataChangeCh chan DataChangeEvent
-	stopCh       chan struct{}
-	wg           sync.WaitGroup
-	mu           sync.RWMutex
-	lastValues   map[string]interface{} // Store last values for change detection
+	mu  sync.Mutex
+	plc plc
 }
 
-// NewS7Client creates a new S7 client
-func NewS7Client(config S7Config) *S7Client {
-	return &S7Client{
-		config:       config,
-		dataChangeCh: make(chan DataChangeEvent, 1000),
-		stopCh:       make(chan struct{}),
-		lastValues:   make(map[string]interface{}),
+func newS7Client(p plc) *S7Client { return &S7Client{plc: p} }
+
+// ReadTag reads and decodes a tag.
+func (c *S7Client) ReadTag(t tag) (any, error) {
+	buffer := make([]byte, readSize(t))
+	c.mu.Lock()
+	err := c.read(t.Area, t.DBNumber, t.Start, buffer)
+	c.mu.Unlock()
+	if err != nil {
+		return nil, err
 	}
+	if t.DataType == "bool" && t.IsBit {
+		return buffer[0]&(1<<t.Bit) != 0, nil
+	}
+	return c.parseValue(buffer, t.DataType)
 }
 
-// Connect establishes connection to the S7 PLC
-func (c *S7Client) Connect() error {
+// WriteTag encodes and writes value to a tag. Bit writes are a
+// read-modify-write of the containing byte, done under the client lock.
+func (c *S7Client) WriteTag(t tag, value any) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 
-	// Create TCP handler
-	c.handler = gos7.NewTCPClientHandler(c.config.PLC.IP, c.config.PLC.Rack, c.config.PLC.Slot)
-	c.handler.Timeout = 5 * time.Second
-	c.handler.IdleTimeout = 5 * time.Second
-
-	// Connect to PLC
-	if err := c.handler.Connect(); err != nil {
-		return fmt.Errorf("failed to connect to PLC at %s: %w", c.config.PLC.IP, err)
-	}
-
-	// Create S7 client
-	c.client = gos7.NewClient(c.handler)
-
-	c.connected = true
-	log.Printf("S7Client: Connected to %s PLC at %s (Rack: %d, Slot: %d)",
-		c.config.PLC.Type, c.config.PLC.IP, c.config.PLC.Rack, c.config.PLC.Slot)
-
-	return nil
-}
-
-// Disconnect closes the connection to the PLC
-func (c *S7Client) Disconnect() error {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	if !c.connected {
-		return nil
-	}
-
-	close(c.stopCh)
-	c.wg.Wait()
-
-	if c.handler != nil {
-		c.handler.Close()
-	}
-
-	c.connected = false
-	log.Println("S7Client: Disconnected from PLC")
-	return nil
-}
-
-// StartPolling starts the polling loop
-func (c *S7Client) StartPolling() {
-	c.wg.Add(1)
-	go c.pollingLoop()
-}
-
-// pollingLoop polls all configured tags
-func (c *S7Client) pollingLoop() {
-	defer c.wg.Done()
-
-	pollInterval := time.Duration(c.config.PLC.PollInterval) * time.Millisecond
-	ticker := time.NewTicker(pollInterval)
-	defer ticker.Stop()
-
-	log.Printf("S7Client: Started polling with interval %dms", c.config.PLC.PollInterval)
-
-	for {
-		select {
-		case <-c.stopCh:
-			return
-		case <-ticker.C:
-			c.pollAllTags()
-		}
-	}
-}
-
-// pollAllTags reads all configured tags
-func (c *S7Client) pollAllTags() {
-	deviceID := c.config.PLC.Name
-
-	// Poll Data Blocks
-	for _, db := range c.config.DataBlocks {
-		value, err := c.readDB(db)
+	switch {
+	case t.DataType == "bool" && t.IsBit:
+		b, err := coerceBool(value)
 		if err != nil {
-			log.Printf("S7Client: Error reading DB%d.%s: %v", db.DBNumber, db.Name, err)
-			continue
+			return fmt.Errorf("invalid value for %s: %w", t.Name, err)
 		}
-
-		// Check if value changed
-		key := fmt.Sprintf("DB%d.%s", db.DBNumber, db.Name)
-		if c.hasValueChanged(key, value) {
-			c.dataChangeCh <- DataChangeEvent{
-				DeviceID:  deviceID,
-				TagName:   db.Name,
-				Value:     value,
-				DataType:  db.DataType,
-				Timestamp: time.Now(),
-			}
+		buffer := make([]byte, 1)
+		if err := c.read(t.Area, t.DBNumber, t.Start, buffer); err != nil {
+			return fmt.Errorf("read-modify-write read failed for %s: %w", t.Name, err)
 		}
-	}
-
-	// Poll Inputs
-	for _, input := range c.config.Inputs {
-		value, err := c.readIO(input.Address, input.DataType)
+		if b {
+			buffer[0] |= 1 << t.Bit
+		} else {
+			buffer[0] &^= 1 << t.Bit
+		}
+		return c.write(t.Area, t.DBNumber, t.Start, buffer)
+	case t.DataType == "string":
+		buffer, err := encodeString(value, t.Length)
 		if err != nil {
-			log.Printf("S7Client: Error reading input %s: %v", input.Address, err)
-			continue
+			return fmt.Errorf("invalid value for %s: %w", t.Name, err)
 		}
-
-		if c.hasValueChanged(input.Address, value) {
-			c.dataChangeCh <- DataChangeEvent{
-				DeviceID:  deviceID,
-				TagName:   input.Name,
-				Value:     value,
-				DataType:  input.DataType,
-				Timestamp: time.Now(),
-			}
-		}
-	}
-
-	// Poll Outputs
-	for _, output := range c.config.Outputs {
-		value, err := c.readIO(output.Address, output.DataType)
+		return c.write(t.Area, t.DBNumber, t.Start, buffer)
+	default:
+		buffer, err := c.encodeValue(value, t.DataType)
 		if err != nil {
-			log.Printf("S7Client: Error reading output %s: %v", output.Address, err)
-			continue
+			return fmt.Errorf("invalid value for %s: %w", t.Name, err)
 		}
-
-		if c.hasValueChanged(output.Address, value) {
-			c.dataChangeCh <- DataChangeEvent{
-				DeviceID:  deviceID,
-				TagName:   output.Name,
-				Value:     value,
-				DataType:  output.DataType,
-				Timestamp: time.Now(),
-			}
-		}
-	}
-
-	// Poll Markers
-	for _, marker := range c.config.Markers {
-		value, err := c.readMarker(marker.Address, marker.DataType)
-		if err != nil {
-			log.Printf("S7Client: Error reading marker %s: %v", marker.Address, err)
-			continue
-		}
-
-		if c.hasValueChanged(marker.Address, value) {
-			c.dataChangeCh <- DataChangeEvent{
-				DeviceID:  deviceID,
-				TagName:   marker.Name,
-				Value:     value,
-				DataType:  marker.DataType,
-				Timestamp: time.Now(),
-			}
-		}
+		return c.write(t.Area, t.DBNumber, t.Start, buffer)
 	}
 }
 
-// readDB reads a value from a Data Block
-func (c *S7Client) readDB(db S7DB) (interface{}, error) {
-	buffer := make([]byte, c.getDataTypeSize(db.DataType, db.Length))
-	err := c.client.AGReadDB(db.DBNumber, db.Offset, len(buffer), buffer)
-	if err != nil {
-		return nil, err
+func (c *S7Client) read(area, db, start int, buffer []byte) error {
+	switch area {
+	case areaDB:
+		return c.plc.AGReadDB(db, start, len(buffer), buffer)
+	case areaInputs:
+		return c.plc.AGReadEB(start, len(buffer), buffer)
+	case areaOutputs:
+		return c.plc.AGReadAB(start, len(buffer), buffer)
+	case areaMarkers:
+		return c.plc.AGReadMB(start, len(buffer), buffer)
+	default:
+		return fmt.Errorf("unknown memory area 0x%x", area)
 	}
-
-	return c.parseValue(buffer, db.DataType)
 }
 
-// readIO reads an Input or Output
-func (c *S7Client) readIO(address string, dataType string) (interface{}, error) {
-	addr, err := parseS7Address(address)
-	if err != nil {
-		return nil, err
+func (c *S7Client) write(area, db, start int, buffer []byte) error {
+	switch area {
+	case areaDB:
+		return c.plc.AGWriteDB(db, start, len(buffer), buffer)
+	case areaInputs:
+		return c.plc.AGWriteEB(start, len(buffer), buffer)
+	case areaOutputs:
+		return c.plc.AGWriteAB(start, len(buffer), buffer)
+	case areaMarkers:
+		return c.plc.AGWriteMB(start, len(buffer), buffer)
+	default:
+		return fmt.Errorf("unknown memory area 0x%x", area)
 	}
-
-	buffer := make([]byte, c.readSizeFor(addr, dataType))
-	if err := c.readArea(addr.Area, addr.Start, buffer); err != nil {
-		return nil, err
-	}
-
-	if dataType == "bool" && addr.IsBit {
-		return (buffer[0] & (1 << addr.Bit)) != 0, nil
-	}
-
-	return c.parseValue(buffer, dataType)
 }
 
-// readMarker reads a Marker memory
-func (c *S7Client) readMarker(address string, dataType string) (interface{}, error) {
-	addr, err := parseS7Address(address)
-	if err != nil {
-		return nil, err
-	}
-
-	buffer := make([]byte, c.readSizeFor(addr, dataType))
-	if err := c.client.AGReadMB(addr.Start, len(buffer), buffer); err != nil {
-		return nil, err
-	}
-
-	if dataType == "bool" && addr.IsBit {
-		return (buffer[0] & (1 << addr.Bit)) != 0, nil
-	}
-
-	return c.parseValue(buffer, dataType)
-}
-
-// readSizeFor picks the number of bytes to read: enough for the configured
-// data type, never less than the width implied by the address.
-func (c *S7Client) readSizeFor(addr s7Address, dataType string) int {
-	size := c.getDataTypeSize(dataType, 0)
-	if size < addr.Width {
-		size = addr.Width
+// readSize is the number of bytes to read for a tag: enough for its data
+// type, never less than the width implied by its address.
+func readSize(t tag) int {
+	size := dataTypeSize(t.DataType, t.Length)
+	if size < t.Width {
+		size = t.Width
 	}
 	return size
 }
 
-// readArea reads from the inputs or outputs process image.
-func (c *S7Client) readArea(area, start int, buffer []byte) error {
-	if area == areaInputs {
-		return c.client.AGReadEB(start, len(buffer), buffer)
-	}
-	return c.client.AGReadAB(start, len(buffer), buffer)
-}
-
-// writeArea writes to the inputs, outputs or markers area.
-func (c *S7Client) writeArea(area, start int, buffer []byte) error {
-	switch area {
-	case areaInputs:
-		return c.client.AGWriteEB(start, len(buffer), buffer)
-	case areaOutputs:
-		return c.client.AGWriteAB(start, len(buffer), buffer)
-	default:
-		return c.client.AGWriteMB(start, len(buffer), buffer)
-	}
-}
-
-// WriteIO writes a value to an Input/Output address (e.g. "Q0.1", "QW10").
-func (c *S7Client) WriteIO(address string, value interface{}, dataType string) error {
-	return c.writeAbsolute(address, value, dataType)
-}
-
-// WriteMarker writes a value to a Marker address (e.g. "M0.0", "MW20").
-func (c *S7Client) WriteMarker(address string, value interface{}, dataType string) error {
-	return c.writeAbsolute(address, value, dataType)
-}
-
-// writeAbsolute writes to any absolute address. Bit writes perform a
-// read-modify-write of the containing byte.
-func (c *S7Client) writeAbsolute(address string, value interface{}, dataType string) error {
-	addr, err := parseS7Address(address)
-	if err != nil {
-		return err
-	}
-
-	if addr.IsBit && dataType == "bool" {
-		boolVal, err := coerceBool(value)
-		if err != nil {
-			return fmt.Errorf("invalid value for bit address %s: %w", address, err)
-		}
-
-		buffer := make([]byte, 1)
-		if addr.Area == areaMarkers {
-			err = c.client.AGReadMB(addr.Start, 1, buffer)
-		} else {
-			err = c.readArea(addr.Area, addr.Start, buffer)
-		}
-		if err != nil {
-			return fmt.Errorf("read-modify-write read failed for %s: %w", address, err)
-		}
-
-		if boolVal {
-			buffer[0] |= 1 << addr.Bit
-		} else {
-			buffer[0] &^= 1 << addr.Bit
-		}
-
-		return c.writeArea(addr.Area, addr.Start, buffer)
-	}
-
-	buffer, err := c.encodeValue(value, dataType)
-	if err != nil {
-		return fmt.Errorf("cannot encode value for %s: %w", address, err)
-	}
-
-	return c.writeArea(addr.Area, addr.Start, buffer)
-}
-
-// WriteDB writes a value to a Data Block
-func (c *S7Client) WriteDB(dbNumber int, offset int, value interface{}, dataType string) error {
-	buffer, err := c.encodeValue(value, dataType)
-	if err != nil {
-		return err
-	}
-
-	return c.client.AGWriteDB(dbNumber, offset, len(buffer), buffer)
-}
-
-// GetDataChangeChan returns the data change channel
-func (c *S7Client) GetDataChangeChan() <-chan DataChangeEvent {
-	return c.dataChangeCh
-}
-
-// IsConnected returns connection status
-func (c *S7Client) IsConnected() bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	return c.connected
-}
-
-// Helper functions
-
-func (c *S7Client) hasValueChanged(key string, newValue interface{}) bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-
-	oldValue, exists := c.lastValues[key]
-	if !exists || oldValue != newValue {
-		c.lastValues[key] = newValue
-		return true
-	}
-	return false
-}
-
-func (c *S7Client) getDataTypeSize(dataType string, length int) int {
+func dataTypeSize(dataType string, length int) int {
 	switch dataType {
 	case "bool", "byte":
 		return 1
@@ -380,46 +185,27 @@ func (c *S7Client) getDataTypeSize(dataType string, length int) int {
 	}
 }
 
-func (c *S7Client) parseValue(buffer []byte, dataType string) (interface{}, error) {
+func (c *S7Client) parseValue(buffer []byte, dataType string) (any, error) {
+	if len(buffer) < dataTypeSize(dataType, 0) {
+		return nil, fmt.Errorf("buffer too small for %s", dataType)
+	}
 	switch dataType {
 	case "bool":
 		return buffer[0] != 0, nil
 	case "byte":
 		return buffer[0], nil
 	case "int16":
-		// Manual parsing: big-endian int16
-		if len(buffer) < 2 {
-			return int16(0), fmt.Errorf("buffer too small for int16")
-		}
-		return int16(buffer[0])<<8 | int16(buffer[1]), nil
-	case "int32":
-		// Manual parsing: big-endian int32
-		if len(buffer) < 4 {
-			return int32(0), fmt.Errorf("buffer too small for int32")
-		}
-		return int32(buffer[0])<<24 | int32(buffer[1])<<16 | int32(buffer[2])<<8 | int32(buffer[3]), nil
+		return int16(uint16(buffer[0])<<8 | uint16(buffer[1])), nil
 	case "uint16":
-		if len(buffer) < 2 {
-			return uint16(0), fmt.Errorf("buffer too small for uint16")
-		}
 		return uint16(buffer[0])<<8 | uint16(buffer[1]), nil
+	case "int32":
+		return int32(be32(buffer)), nil
 	case "uint32":
-		if len(buffer) < 4 {
-			return uint32(0), fmt.Errorf("buffer too small for uint32")
-		}
-		return uint32(buffer[0])<<24 | uint32(buffer[1])<<16 | uint32(buffer[2])<<8 | uint32(buffer[3]), nil
+		return be32(buffer), nil
 	case "float32":
-		// Manual parsing: big-endian float32
-		if len(buffer) < 4 {
-			return float32(0), fmt.Errorf("buffer too small for float32")
-		}
-		bits := uint32(buffer[0])<<24 | uint32(buffer[1])<<16 | uint32(buffer[2])<<8 | uint32(buffer[3])
-		return math.Float32frombits(bits), nil
+		return math.Float32frombits(be32(buffer)), nil
 	case "string":
 		// S7 strings have 2-byte header (max length, current length)
-		if len(buffer) < 2 {
-			return "", fmt.Errorf("buffer too small for string")
-		}
 		currentLength := int(buffer[1])
 		if len(buffer) < currentLength+2 {
 			return "", fmt.Errorf("buffer too small for string data")
@@ -430,9 +216,13 @@ func (c *S7Client) parseValue(buffer []byte, dataType string) (interface{}, erro
 	}
 }
 
-// encodeValue serializes a value in S7 big-endian representation, matching
-// parseValue.
-func (c *S7Client) encodeValue(value interface{}, dataType string) ([]byte, error) {
+func be32(b []byte) uint32 {
+	return uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+}
+
+// encodeValue serializes a scalar value in S7 big-endian representation,
+// matching parseValue. Strings need their capacity: see encodeString.
+func (c *S7Client) encodeValue(value any, dataType string) ([]byte, error) {
 	switch dataType {
 	case "bool":
 		boolVal, err := coerceBool(value)
@@ -449,6 +239,9 @@ func (c *S7Client) encodeValue(value interface{}, dataType string) ([]byte, erro
 		if err != nil {
 			return nil, err
 		}
+		if intVal < 0 || intVal > math.MaxUint8 {
+			return nil, fmt.Errorf("value %d out of range for byte", intVal)
+		}
 		return []byte{byte(intVal)}, nil
 
 	case "int16", "uint16":
@@ -456,12 +249,20 @@ func (c *S7Client) encodeValue(value interface{}, dataType string) ([]byte, erro
 		if err != nil {
 			return nil, err
 		}
+		if (dataType == "int16" && (intVal < math.MinInt16 || intVal > math.MaxInt16)) ||
+			(dataType == "uint16" && (intVal < 0 || intVal > math.MaxUint16)) {
+			return nil, fmt.Errorf("value %d out of range for %s", intVal, dataType)
+		}
 		return []byte{byte(intVal >> 8), byte(intVal)}, nil
 
 	case "int32", "uint32":
 		intVal, err := coerceInt64(value)
 		if err != nil {
 			return nil, err
+		}
+		if (dataType == "int32" && (intVal < math.MinInt32 || intVal > math.MaxInt32)) ||
+			(dataType == "uint32" && (intVal < 0 || intVal > math.MaxUint32)) {
+			return nil, fmt.Errorf("value %d out of range for %s", intVal, dataType)
 		}
 		return []byte{byte(intVal >> 24), byte(intVal >> 16), byte(intVal >> 8), byte(intVal)}, nil
 
@@ -478,15 +279,40 @@ func (c *S7Client) encodeValue(value interface{}, dataType string) ([]byte, erro
 	}
 }
 
+// encodeString builds an S7 STRING (capacity, current length, characters).
+func encodeString(value any, capacity int) ([]byte, error) {
+	s, ok := value.(string)
+	if !ok {
+		s = fmt.Sprint(value)
+	}
+	if capacity <= 0 || capacity > 254 {
+		return nil, fmt.Errorf("invalid string capacity %d", capacity)
+	}
+	if len(s) > capacity {
+		return nil, fmt.Errorf("string of %d bytes exceeds capacity %d", len(s), capacity)
+	}
+	out := make([]byte, 2+len(s))
+	out[0] = byte(capacity)
+	out[1] = byte(len(s))
+	copy(out[2:], s)
+	return out, nil
+}
+
 // coerceBool accepts the value representations that arrive from Sparkplug
 // commands (bool, numbers, strings).
-func coerceBool(value interface{}) (bool, error) {
+func coerceBool(value any) (bool, error) {
 	switch v := value.(type) {
 	case bool:
 		return v, nil
 	case string:
 		s := strings.TrimSpace(strings.ToLower(v))
-		return s == "true" || s == "1", nil
+		switch s {
+		case "true", "1", "on":
+			return true, nil
+		case "false", "0", "off", "":
+			return false, nil
+		}
+		return false, fmt.Errorf("cannot convert %q to bool", v)
 	default:
 		f, err := coerceFloat64(value)
 		if err != nil {
@@ -496,7 +322,7 @@ func coerceBool(value interface{}) (bool, error) {
 	}
 }
 
-func coerceInt64(value interface{}) (int64, error) {
+func coerceInt64(value any) (int64, error) {
 	switch v := value.(type) {
 	case int:
 		return int64(v), nil
@@ -517,11 +343,21 @@ func coerceInt64(value interface{}) (int64, error) {
 	case uint32:
 		return int64(v), nil
 	case uint64:
+		if v > math.MaxInt64 {
+			return 0, fmt.Errorf("value %d out of range", v)
+		}
 		return int64(v), nil
 	case float32:
 		return int64(v), nil
 	case float64:
 		return int64(v), nil
+	case bool:
+		if v {
+			return 1, nil
+		}
+		return 0, nil
+	case interface{ Int64() (int64, error) }: // json.Number
+		return v.Int64()
 	case string:
 		return strconv.ParseInt(strings.TrimSpace(v), 10, 64)
 	default:
@@ -529,12 +365,14 @@ func coerceInt64(value interface{}) (int64, error) {
 	}
 }
 
-func coerceFloat64(value interface{}) (float64, error) {
+func coerceFloat64(value any) (float64, error) {
 	switch v := value.(type) {
 	case float32:
 		return float64(v), nil
 	case float64:
 		return v, nil
+	case interface{ Float64() (float64, error) }: // json.Number
+		return v.Float64()
 	case string:
 		return strconv.ParseFloat(strings.TrimSpace(v), 64)
 	default:

@@ -4,7 +4,8 @@ module github.com/fabianmerino/sparkplug-go/config-server
 go 1.26.0
 
 require (
-	github.com/fabianmerino/sparkplug-go/core v0.1.0
+	github.com/fabianmerino/sparkplug-go/core v0.1.1-0.20261214075303-ab6be1d118bd
+	github.com/stretchr/testify v1.11.1
 	gofr.dev v1.55.0
 )
 
@@ -76,7 +77,6 @@ require (
 	github.com/spf13/cast v1.10.0 // indirect
 	github.com/spf13/pflag v1.0.10 // indirect
 	github.com/spf13/viper v1.21.0 // indirect
-	github.com/stretchr/testify v1.11.1 // indirect
 	github.com/subosito/gotenv v1.6.0 // indirect
 	github.com/vektah/gqlparser/v2 v2.5.31 // indirect
 	github.com/xdg-go/pbkdf2 v1.0.0 // indirect

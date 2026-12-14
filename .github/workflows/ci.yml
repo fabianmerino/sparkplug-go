@@ -1,0 +1,101 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  workspace:
+    name: Workspace (go.work)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.work
+          cache-dependency-path: "**/go.sum"
+      - name: gofmt
+        run: make fmt-check
+      - name: vet
+        run: make vet
+      - name: test (race)
+        run: make test-race
+
+  module:
+    name: Module ${{ matrix.module }} (GOWORK=off)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [core, host, edge, config-server]
+    env:
+      GOWORK: "off"
+    defaults:
+      run:
+        working-directory: ${{ matrix.module }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache-dependency-path: ${{ matrix.module }}/go.sum
+      - name: go.mod is tidy
+        run: |
+          go mod tidy
+          git diff --exit-code -- go.mod go.sum
+      - run: go mod verify
+      - run: go build ./...
+      - run: go vet ./...
+      - run: go test -race ./...
+
+  edge-windows:
+    name: Edge on Windows (OPC DA)
+    runs-on: windows-latest
+    env:
+      GOWORK: "off"
+    defaults:
+      run:
+        working-directory: edge
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: edge/go.mod
+          cache-dependency-path: edge/go.sum
+      - name: build (real OPC DA driver)
+        run: go build ./...
+      - run: go vet ./adapters/secondary/opcda/ ./cmd/...
+      - name: test drivers and application
+        run: go test ./adapters/... ./application/...
+
+  docker:
+    name: Primary Host image
+    runs-on: ubuntu-latest
+    needs: module
+    steps:
+      - uses: actions/checkout@v4
+      - name: build image
+        run: docker build -t sparkplug-host:ci .
+      - name: start broker and host
+        run: |
+          docker network create sp
+          docker run -d --name broker --network sp eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+          docker run -d --name host --network sp -p 8080:8080 \
+            -e SPARKPLUG_MQTT_BROKER_URL=tcp://broker:1883 \
+            -e SPARKPLUG_HOST_APP_ID=ci-host sparkplug-host:ci
+      - name: host answers the node listing
+        run: |
+          for i in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/api/nodes; then exit 0; fi
+            sleep 1
+          done
+          docker logs host
+          exit 1
+      - name: environment override took effect
+        run: docker logs host 2>&1 | grep -q "spBv1.0/STATE/ci-host"
+      - if: always()
+        run: docker rm -f host broker || true

@@ -1,0 +1,6 @@
+.git
+build
+tmp
+data
+**/*.db
+config/config.yaml

@@ -1,6 +1,7 @@
 package storage
 
 import (
+	"bytes"
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
@@ -133,7 +134,11 @@ func (b *BBoltMetricBuffer) Peek(limit int) ([]ports.BufferedMetrics, error) {
 
 		for key, value := cursor.First(); key != nil && len(entries) < limit; key, value = cursor.Next() {
 			var entry bufferedEntry
-			if err := json.Unmarshal(value, &entry); err != nil {
+			// UseNumber keeps integer precision (UInt64/Int64) across the
+			// JSON roundtrip; the Sparkplug encoder accepts json.Number.
+			dec := json.NewDecoder(bytes.NewReader(value))
+			dec.UseNumber()
+			if err := dec.Decode(&entry); err != nil {
 				log.Printf("MetricBuffer: skipping corrupt entry %d: %v", binary.BigEndian.Uint64(key), err)
 				continue
 			}

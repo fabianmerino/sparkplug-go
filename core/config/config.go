@@ -77,12 +77,19 @@ func ReadViperConfig() error {
 	// Set defaults
 	setDefaults()
 
-	// Attempt to read config file
-	viper.SetConfigName("config")
-	viper.SetConfigType("yaml")
-	viper.AddConfigPath(".")
-	viper.AddConfigPath("./config")
-	viper.AddConfigPath("/etc/sparkplug-host-app")
+	// Attempt to read config file. SPARKPLUG_CONFIG_FILE selects a file
+	// explicitly (e.g. a mounted file in a container); otherwise
+	// config.yaml is searched in ., ./config and /etc/sparkplug-host-app.
+	explicitFile := os.Getenv("SPARKPLUG_CONFIG_FILE")
+	if explicitFile != "" {
+		viper.SetConfigFile(explicitFile)
+	} else {
+		viper.SetConfigName("config")
+		viper.SetConfigType("yaml")
+		viper.AddConfigPath(".")
+		viper.AddConfigPath("./config")
+		viper.AddConfigPath("/etc/sparkplug-host-app")
+	}
 
 	// Read from environment variables
 	viper.AutomaticEnv()
@@ -100,15 +107,18 @@ func ReadViperConfig() error {
 	viper.BindEnv("storage.stale_threshold", "SPARKPLUG_STORAGE_STALE_THRESHOLD")
 	viper.BindEnv("sparkplug.group_id", "SPARKPLUG_GROUP_ID")
 	viper.BindEnv("sparkplug.edge_node_id", "SPARKPLUG_EDGE_NODE_ID")
-	viper.BindEnv("sparkplug.host_app_id", "SPARKPLUG_HOST_APP_ID") // <-- Add binding
+	viper.BindEnv("sparkplug.host_app_id", "SPARKPLUG_HOST_APP_ID")
 	viper.BindEnv("sparkplug.auto-discoverable", "SPARKPLUG_AUTO_DISCOVERABLE")
+	viper.BindEnv("edge_node.enabled", "SPARKPLUG_EDGE_NODE_ENABLED")
+	viper.BindEnv("edge_node.hot_reload", "SPARKPLUG_EDGE_NODE_HOT_RELOAD")
 	viper.BindEnv("edge_node.store_forward.enabled", "SPARKPLUG_STORE_FORWARD_ENABLED")
+	viper.BindEnv("edge_node.store_forward.flush_interval", "SPARKPLUG_STORE_FORWARD_FLUSH_INTERVAL")
 	viper.BindEnv("edge_node.store_forward.path", "SPARKPLUG_STORE_FORWARD_PATH")
 	viper.BindEnv("edge_node.store_forward.max_messages", "SPARKPLUG_STORE_FORWARD_MAX_MESSAGES")
 
 	// Read configuration file
 	if err := viper.ReadInConfig(); err != nil {
-		if _, ok := err.(viper.ConfigFileNotFoundError); ok {
+		if _, ok := err.(viper.ConfigFileNotFoundError); ok && explicitFile == "" {
 			// Config file not found; generate a default one and inform the user.
 			fmt.Println("No configuration file found. Generating default config/config.yaml.")
 			if genErr := generateDefaultConfigFile(); genErr != nil {
@@ -144,7 +154,7 @@ func setDefaults() {
 	// Sparkplug defaults
 	viper.SetDefault("sparkplug.group_id", "SparkplugGroup")
 	viper.SetDefault("sparkplug.edge_node_id", "PrimaryHost")
-	viper.SetDefault("sparkplug.host_app_id", "sparkplug-host-app-instance-1") // <-- Add default
+	viper.SetDefault("sparkplug.host_app_id", "sparkplug-host-app-instance-1")
 	viper.SetDefault("sparkplug.auto-discoverable", false)
 
 	// Edge Node defaults

@@ -4,10 +4,11 @@ tmp_dir = "tmp"
 
 [build]
   args_bin = []
-  bin = "tmp\\main.exe"
-  cmd = "cd host && GOWORK=off go build -o ../tmp/main.exe ./cmd/sparkplug-host/main.go"
+  # Uses the committed go.work: local changes to core are picked up.
+  bin = "tmp/sparkplug-host"
+  cmd = "cd host && go build -o ../tmp/sparkplug-host ./cmd/sparkplug-host"
   delay = 1000
-  exclude_dir = ["assets", "tmp", "vendor", "testdata"]
+  exclude_dir = ["assets", "tmp", "vendor", "testdata", "build", "data"]
   exclude_file = []
   exclude_regex = ["_test.go"]
   exclude_unchanged = false

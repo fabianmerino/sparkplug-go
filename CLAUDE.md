@@ -9,22 +9,20 @@ Go implementation of a Sparkplug v3.0 **Primary Host Application** and **Edge of
 ## Commands
 
 ```bash
-make build          # Build host app to ./build/sparkplug-host (via the host module)
-make run            # Build and run the host app (creates data/ dir)
-make test           # Loops core, host, edge, config-server with GOWORK=off go test -v ./...
-make deps           # Loops core, host, edge, config-server with GOWORK=off go mod tidy && go mod download
-make docker-build   # Build Docker image
+make build          # Build host, edge-node and config-server into ./build (workspace)
+make run            # Build and run the host app (also run-edge, run-config-server)
+make test           # go test ./... in core, host, edge, config-server (workspace)
+make test-race      # Same with -race
+make verify         # What CI runs per module: GOWORK=off mod verify, build, vet, test
+make fmt-check vet  # gofmt check and go vet over the four modules
+make tidy           # go mod tidy in each module (GOWORK=off)
+make docker-build   # Build the Primary Host image (config/config.example.yaml baked in)
 make docker-run     # Run container with mounted config/ and data/
 ```
 
-This is a multi-module workspace (`go.work` at the repo root, `use`-ing `core/`, `host/`, `edge/`, `config-server/`). Local dev works across modules without `replace` directives. Each service's `go.mod` pins `core` to a tagged version (e.g. `core/v0.1.0`); CI/per-module builds use `GOWORK=off` so they validate against that published `core` requirement rather than the local workspace copy.
+This is a multi-module workspace (`go.work` at the repo root, `use`-ing `core/`, `host/`, `edge/`, `config-server/`). Local dev works across modules without `replace` directives. Each service's `go.mod` pins `core` to a published version (tag `core/vX.Y.Z` or a pseudo-version); CI (`.github/workflows/ci.yml`) runs the workspace plus a per-module `GOWORK=off` matrix, so a service that needs unreleased `core` changes fails CI until `core` is tagged and the service's `go.mod` bumped (`GOWORK=off go get github.com/fabianmerino/sparkplug-go/core@vX.Y.Z`). A Windows job builds the real OPC-DA driver.
 
-Other entry points (not covered by the Makefile):
-
-```bash
-go build -o build/edge-node ./edge/cmd/edge-node                  # Edge Node with industrial drivers
-go build -o build/config-server ./config-server/cmd/config-server # GoFr-based config admin server + dashboard
-```
+Integration tests for the MQTT layer use an in-process broker from `core/testutil/mqtttest`; simulators for manual end-to-end tests live in `test/simulators/`.
 
 Run a single test:
 

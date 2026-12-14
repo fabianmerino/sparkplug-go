@@ -1,9 +1,11 @@
 package application
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"reflect"
+	"sort"
 	"strings"
 	"time"
 
@@ -18,6 +20,19 @@ type ConfigReloaderImpl struct {
 	mqttReloader    MQTTReloader
 	storageReloader StorageReloader
 	serverReloader  ServerReloader
+	// sparkplugReloader applies Sparkplug settings; nil when no host runs
+	// in this process.
+	sparkplugReloader SparkplugReloader
+}
+
+// ErrReloadAdapterUnavailable means no adapter able to apply the settings
+// of a component runs in this process: the settings are saved, but they
+// take effect only when the service that owns them loads them (at start).
+var ErrReloadAdapterUnavailable = errors.New("not applied: no adapter connected for component")
+
+// SparkplugReloader applies Sparkplug settings to a running host.
+type SparkplugReloader interface {
+	ReloadSparkplugConfig(autoDiscoverable bool) error
 }
 
 // MQTTReloader interface for reloading MQTT configuration
@@ -39,6 +54,11 @@ type ServerReloader interface {
 }
 
 // NewConfigReloader creates a new ConfigReloaderImpl
+//
+// Deprecated: the configuration server owns its use cases in
+// github.com/fabianmerino/sparkplug-go/config-server/internal/application.
+// This copy is kept frozen for compatibility and will be removed in a
+// future core release.
 func NewConfigReloader(config *config.ConfigBase, configService ConfigService) *ConfigReloaderImpl {
 	return &ConfigReloaderImpl{
 		config:        config,
@@ -58,6 +78,11 @@ func (r *ConfigReloaderImpl) SetMQTTReloader(reloader MQTTReloader) {
 // SetStorageReloader sets the storage reloader
 func (r *ConfigReloaderImpl) SetStorageReloader(reloader StorageReloader) {
 	r.storageReloader = reloader
+}
+
+// SetSparkplugReloader sets the Sparkplug reloader
+func (r *ConfigReloaderImpl) SetSparkplugReloader(reloader SparkplugReloader) {
+	r.sparkplugReloader = reloader
 }
 
 // SetServerReloader sets the server reloader
@@ -81,14 +106,25 @@ func (r *ConfigReloaderImpl) Reload(keys []string) (*domain.ConfigReloadResult, 
 		keys = r.getAllConfigKeys()
 	}
 
+	unavailable := 0
+
 	// Group keys by component for efficient reloading
 	componentGroups := r.groupKeysByComponent(keys)
 
-	// Reload each component group
-	for component, componentKeys := range componentGroups {
+	// Reload each component group, in a stable order
+	components := make([]string, 0, len(componentGroups))
+	for component := range componentGroups {
+		components = append(components, component)
+	}
+	sort.Strings(components)
+	for _, component := range components {
+		componentKeys := componentGroups[component]
 		switch component {
 		case "mqtt":
 			if err := r.reloadMQTTConfig(componentKeys); err != nil {
+				if errors.Is(err, ErrReloadAdapterUnavailable) {
+					unavailable++
+				}
 				result.Errors = append(result.Errors, fmt.Sprintf("MQTT reload failed: %v", err))
 				result.Success = false
 			} else {
@@ -96,6 +132,9 @@ func (r *ConfigReloaderImpl) Reload(keys []string) (*domain.ConfigReloadResult, 
 			}
 		case "storage":
 			if err := r.reloadStorageConfig(componentKeys); err != nil {
+				if errors.Is(err, ErrReloadAdapterUnavailable) {
+					unavailable++
+				}
 				result.Errors = append(result.Errors, fmt.Sprintf("Storage reload failed: %v", err))
 				result.Success = false
 			} else {
@@ -103,6 +142,9 @@ func (r *ConfigReloaderImpl) Reload(keys []string) (*domain.ConfigReloadResult, 
 			}
 		case "server":
 			if err := r.reloadServerConfig(componentKeys); err != nil {
+				if errors.Is(err, ErrReloadAdapterUnavailable) {
+					unavailable++
+				}
 				result.Errors = append(result.Errors, fmt.Sprintf("Server reload failed: %v", err))
 				result.Success = false
 			} else {
@@ -110,6 +152,9 @@ func (r *ConfigReloaderImpl) Reload(keys []string) (*domain.ConfigReloadResult, 
 			}
 		case "sparkplug":
 			if err := r.reloadSparkplugConfig(componentKeys); err != nil {
+				if errors.Is(err, ErrReloadAdapterUnavailable) {
+					unavailable++
+				}
 				result.Errors = append(result.Errors, fmt.Sprintf("Sparkplug reload failed: %v", err))
 				result.Success = false
 			} else {
@@ -128,7 +173,13 @@ func (r *ConfigReloaderImpl) Reload(keys []string) (*domain.ConfigReloadResult, 
 	}
 
 	// Generate appropriate message
-	if len(result.Errors) > 0 {
+	if len(result.Components) == 0 && len(result.Errors) == 0 {
+		result.Success = false
+		result.Errors = append(result.Errors, "no known component in the requested keys")
+	}
+	if unavailable > 0 && unavailable == len(result.Errors) {
+		result.Message = "Configuration saved but not applied: no adapter is connected in this process for the requested components; each service applies its saved configuration when it starts"
+	} else if len(result.Errors) > 0 {
 		result.Message = "Configuration reload completed with errors"
 	} else if len(result.Warnings) > 0 {
 		result.Message = "Configuration reload completed with warnings"
@@ -174,7 +225,7 @@ func (r *ConfigReloaderImpl) getAllConfigKeys() []string {
 // reloadMQTTConfig reloads MQTT configuration
 func (r *ConfigReloaderImpl) reloadMQTTConfig(keys []string) error {
 	if r.mqttReloader == nil {
-		return fmt.Errorf("MQTT reloader not available")
+		return fmt.Errorf("%w: mqtt", ErrReloadAdapterUnavailable)
 	}
 
 	// Get current MQTT configuration
@@ -239,7 +290,7 @@ func (r *ConfigReloaderImpl) reloadMQTTConfig(keys []string) error {
 // reloadStorageConfig reloads storage configuration
 func (r *ConfigReloaderImpl) reloadStorageConfig(keys []string) error {
 	if r.storageReloader == nil {
-		return fmt.Errorf("Storage reloader not available")
+		return fmt.Errorf("%w: storage", ErrReloadAdapterUnavailable)
 	}
 
 	// Get current storage configuration
@@ -292,7 +343,7 @@ func (r *ConfigReloaderImpl) reloadStorageConfig(keys []string) error {
 // reloadServerConfig reloads server configuration
 func (r *ConfigReloaderImpl) reloadServerConfig(keys []string) error {
 	if r.serverReloader == nil {
-		return fmt.Errorf("Server reloader not available")
+		return fmt.Errorf("%w: server", ErrReloadAdapterUnavailable)
 	}
 
 	// Get current server configuration
@@ -332,6 +383,9 @@ func (r *ConfigReloaderImpl) reloadServerConfig(keys []string) error {
 
 // reloadSparkplugConfig reloads Sparkplug configuration
 func (r *ConfigReloaderImpl) reloadSparkplugConfig(keys []string) error {
+	if r.sparkplugReloader == nil {
+		return fmt.Errorf("%w: sparkplug", ErrReloadAdapterUnavailable)
+	}
 	// Get current Sparkplug configuration
 	autoDiscoverable := r.config.Sparkplug.AutoDiscoverable
 
@@ -353,6 +407,9 @@ func (r *ConfigReloaderImpl) reloadSparkplugConfig(keys []string) error {
 		}
 	}
 
+	if err := r.sparkplugReloader.ReloadSparkplugConfig(autoDiscoverable); err != nil {
+		return fmt.Errorf("failed to reload sparkplug config: %w", err)
+	}
 	// Update in-memory configuration
 	r.config.Sparkplug.AutoDiscoverable = autoDiscoverable
 
