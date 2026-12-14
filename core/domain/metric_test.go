@@ -8,7 +8,7 @@ import (
 )
 
 func TestMetricApplySample(t *testing.T) {
-	base := time.UnixMilli(1_800_000_000_000)
+	base := time.Now().Add(-time.Hour).Truncate(time.Millisecond)
 
 	t.Run("newer sample replaces the value", func(t *testing.T) {
 		m := &Metric{Value: 1, Timestamp: base}
