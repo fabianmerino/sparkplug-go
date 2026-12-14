@@ -122,18 +122,32 @@ func (b *Broker) Start() {
 
 // Stop closes the broker and drops every client connection. Will messages
 // are not delivered on a broker shutdown, as with a real broker restart.
+// Stop gives up after a few seconds so that a client stuck in the broker can
+// not turn a failing test into a hung test binary.
 func (b *Broker) Stop() {
 	b.mu.Lock()
 	server := b.server
 	b.server = nil
 	b.mu.Unlock()
-	if server != nil {
+	if server == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
 		_ = server.Close()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		b.t.Logf("mqtttest: broker %s did not stop within 5s; continuing", b.addr)
 	}
 }
 
-// DisconnectClient drops one client's connection without a DISCONNECT, so
-// the broker publishes its will message (an ungraceful disconnect).
+// DisconnectClient drops one client's network connection without a
+// DISCONNECT, as a network failure would, so the broker publishes its will
+// message (an ungraceful disconnect). Closing the socket, rather than asking
+// the broker to disconnect the client, guarantees the will is sent.
 func (b *Broker) DisconnectClient(clientID string) bool {
 	b.mu.Lock()
 	server := b.server
@@ -142,10 +156,10 @@ func (b *Broker) DisconnectClient(clientID string) bool {
 		return false
 	}
 	cl, ok := server.Clients.Get(clientID)
-	if !ok {
+	if !ok || cl.Net.Conn == nil {
 		return false
 	}
-	server.DisconnectClient(cl, packets.ErrServerShuttingDown)
+	_ = cl.Net.Conn.Close()
 	return true
 }
 
