@@ -1,197 +1,110 @@
-# Guía Rápida de Testing
+# Prueba end-to-end con simuladores
 
-## Requisitos Previos
+Esta guía levanta un broker, un simulador por protocolo, el Edge Node y el
+Primary Host, y comprueba lecturas, escrituras (DCMD), hot reload, caídas de
+dispositivos y store & forward. Es el procedimiento con el que se validó el
+proyecto.
 
-### Python (para simuladores Modbus y OPC-UA)
+| Simulador | Protocolo | Endpoint | Configuración del Edge |
+|---|---|---|---|
+| `modbus_server.py` | Modbus TCP (esclavo 1) | `127.0.0.1:5020` | `config/modbus_devices.yaml` |
+| `opcua_server.py` | OPC-UA (sin seguridad) | `opc.tcp://127.0.0.1:49320` | `config/opcua_devices.yaml` |
+| `s7_server.py` | Siemens S7 (snap7) | `0.0.0.0:102` | `config/s7_config.yaml` (cambiar `ip` a `127.0.0.1`) |
+| `edge/tools/dnp3-outstation` | DNP3 TCP (outstation 10) | `127.0.0.1:20000` | `config/dnp3_devices.yaml` |
+
+## Requisitos
+
 ```bash
-pip install pymodbus asyncua
+pip install "pymodbus>=3.6,<3.9" asyncua "python-snap7>=2"
+docker run -d --name broker -p 1883:1883 eclipse-mosquitto:2 mosquitto -c /mosquitto-no-auth.conf
+make build
 ```
 
-### Go (para simulador DNP3)
-Ya instalado en tu sistema
+`pymodbus` 3.9+ marca como obsoleta la API de datastore que usa el simulador; fíjalo a `<3.9`.
+S7 usa siempre el puerto 102, por lo que `s7_server.py` necesita root (o `CAP_NET_BIND_SERVICE`).
 
-### MQTT Broker
-```bash
-# Opción 1: Docker
-docker run -d -p 1883:1883 --name mosquitto eclipse-mosquitto
+## 1. Simuladores
 
-# Opción 2: Instalación local
-# Windows: Descargar de https://mosquitto.org/download/
-# Linux: sudo apt-get install mosquitto
-```
+Cada uno en su terminal:
 
-## Paso a Paso - Prueba Completa
-
-### 1. Iniciar MQTT Broker
-
-Terminal 1:
-```bash
-# Si usas Docker
-docker start mosquitto
-
-# O iniciar Mosquitto localmente
-mosquitto -v
-```
-
-### 2. Iniciar Simulador Modbus
-
-Terminal 2:
 ```bash
 cd test/simulators
 python modbus_server.py
-```
-
-Deberías ver:
-```
-==================================================
-Modbus TCP Server Simulator
-==================================================
-Address: 127.0.0.1:5020
-Slave ID: 1
-Values update every 2 seconds
-==================================================
-```
-
-### 3. Iniciar Simulador OPC-UA
-
-Terminal 3:
-```bash
-cd test/simulators
 python opcua_server.py
+sudo python s7_server.py
+(cd ../../edge && go run ./tools/dnp3-outstation)   # -listen 127.0.0.1:20000 -address 10
 ```
 
-Deberías ver:
-```
-==================================================
-OPC-UA Server Simulator
-==================================================
-Endpoint: opc.tcp://127.0.0.1:49320/freeopcua/server/
-Namespace: 2 (http://sparkplug.test/opcua)
-Server started. Press Ctrl+C to stop.
-==================================================
-```
+- **Modbus**: registros de entrada y entradas discretas cambian cada 2 s; los holding registers arrancan con valores conocidos (100, 200, …, 70000, 3.5, -12.25) y conservan lo que se escriba.
+- **OPC-UA**: `ns=2;s=SIDESAL.despacho.{ALCOHOL_FT02_TOTAL, ESTACION_A_COMANDO_ACCION, Temperature, Pressure, FlowRate, Status}`.
+- **S7**: DB1 (Temperature, Pressure, MotorSpeed), DB2 (ProductionCount, BatchNumber STRING[20]), DB3 (AlarmCode), entradas I0.x, salidas Q0.x y marcas.
+- **DNP3**: responde integrity polls (BI, BO, contadores, AI y AO en float) y Direct Operate de CROB (grupo 12) y salidas analógicas (grupo 41).
 
-### 4. (Opcional) Iniciar Simulador DNP3
+## 2. Edge Node y Primary Host
 
-Terminal 4:
+Usa un directorio de trabajo con `config/config.yaml` copiado de [config.example.yaml](../../config/config.example.yaml), con `edge_node.enabled: true` y los cuatro drivers descomentados:
+
 ```bash
-cd test/simulators
-go run dnp3_mock_server.go
+./build/sparkplug-host     # REST/WS en :8080
+./build/edge-node
 ```
 
-**Nota**: El simulador DNP3 es un stub que acepta conexiones pero no implementa el protocolo completo.
+En el log del Edge deben aparecer los cuatro drivers `started`, el NBIRTH y un DBIRTH por dispositivo (`modsim001`, `demo_server`, `S7-1200`, `substation_01`).
 
-### 5. Ejecutar Edge Node
+## 3. Verificaciones
 
-Terminal 5:
+### Lecturas
+
 ```bash
-cd ../../
-go run ./cmd/edge-node
+curl -s localhost:8080/api/nodes
+curl -s localhost:8080/api/devices
+curl -s localhost:8080/api/metrics
 ```
 
-Deberías ver logs como:
-```
-Initializing 2 driver(s)...
-Initializing driver: modbus-127.0.0.1:5020 (modbus)
-ModbusDriver: Connected to tcp://127.0.0.1:5020 (tcp)
-Initializing driver: OPC-UA Driver (opcua)
-OPCUADriver: Connected to opc.tcp://127.0.0.1:49320/freeopcua/server/
-Started driver: modbus-127.0.0.1:5020
-ModbusDriver: Started polling 1 devices
-Started driver: OPC-UA Driver
-OPCUADriver: Started polling 1 devices
-```
+Los cuatro dispositivos deben estar `ONLINE` y las métricas deben coincidir con los simuladores (por ejemplo `holding_reg09 = 70000`, `BatchNumber = BATCH-001`). El estado de cada driver está en las métricas de nodo `Drivers/<nombre>/{Type,Status,Connected,LastError}`.
 
-### 6. Monitorear Mensajes Sparkplug
+### Escrituras (DCMD)
 
-Terminal 6:
 ```bash
-# Suscribirse a todos los topics Sparkplug
-mosquitto_sub -h localhost -t "spBv1.0/#" -v
-
-# O solo ver datos de dispositivos
-mosquitto_sub -h localhost -t "spBv1.0/+/DDATA/#" -v
+cmd() { curl -s -X POST localhost:8080/api/devices/command -H 'Content-Type: application/json' \
+  -d "{\"group_id\":\"SparkplugGroup\",\"node_id\":\"EdgeNode1\",\"device_id\":\"$1\",\"metrics\":[{\"name\":\"$2\",\"dataType\":\"$3\",\"value\":$4}]}"; }
+cmd modsim001     holding_reg01      UInt16  4321
+cmd S7-1200       BatchNumber        String  '"LOT-77"'
+cmd demo_server   status             String  '"Stopped"'
+cmd substation_01 breaker_52_control Boolean true
+cmd substation_01 voltage_setpoint   Float   241.5
 ```
 
-Deberías ver mensajes cada 2-5 segundos con métricas actualizadas.
+Unos segundos después, `/api/metrics` muestra los valores escritos.
 
-## Verificación de Funcionamiento
+### Caída y recuperación de dispositivos
 
-### Modbus
-Los siguientes registros deberían aparecer en DDATA:
-- `coil01-08`: Boolean
-- `di01-08`: Boolean
-- `input_reg01` a `input_reg14`: Numeric values
-- `holding_reg01` a `holding_reg14`: Numeric values
+Detén cualquier simulador: en ≤10 s su driver pasa a `Status = DISCONNECTED` y `Connected = false`. Al levantarlo de nuevo, el driver reconecta solo y vuelve a `RUNNING`; S7 republica todos sus tags al reconectar.
 
-### OPC-UA
-Las siguientes variables deberían aparecer:
-- `int32_value`: UInt32 (incrementa cada 2s)
-- Si descomentas más nodos en la config, también aparecerán
+### Hot reload
 
-### Validar Hot-Reload
+Con `edge_node.hot_reload: true`, edita `config/modbus_devices.yaml`:
 
-1. Modificar `config/modbus_devices.yaml` (por ejemplo, cambiar `poll_interval: 2s` a `5s`)
-2. Guardar el archivo
-3. Observar logs:
-```
-ConfigWatcher: Detected change in config/modbus_devices.yaml, reloading...
-ModbusDriver: Configuration reloaded successfully
-```
+- Un cambio válido (por ejemplo agregar un holding register) se aplica sin reiniciar y se re-anuncia con DBIRTH.
+- Un archivo inválido se rechaza: el driver sigue con la configuración anterior y el motivo queda en `Drivers/<nombre>/LastError`.
 
-## Troubleshooting Común
+### Store & forward
 
-### Error: "Failed to connect to modbus"
-✓ Verificar que `modbus_server.py` esté ejecutándose
-✓ Verificar puerto 5020 disponible: `netstat -an | findstr 5020`
+Con `edge_node.store_forward.enabled: true`, detén el broker unos segundos (`docker stop broker`, luego `docker start broker`). El Edge reconecta con un `bdSeq` nuevo, publica NBIRTH/DBIRTH y reenvía en orden los DDATA encolados con su timestamp original (`StoreForward: flushed N`).
 
-### Error: "Failed to connect to OPC-UA server"
-✓ Verificar que `opcua_server.py` esté ejecutándose
-✓ Verificar endpoint correcto en config
-✓ Verificar puerto 49320 disponible
+### Reinicio del Primary Host
 
-### Error: "StatusBadNodeIDUnknown"
-✓ El node_id en el config debe coincidir con el servidor
-✓ Verificar namespace correcto (debe ser `2`)
-✓ En el simulador, el formato es: `s=SIDESAL.despacho.VARIABLE_NAME`
+Reinicia `sparkplug-host`: carga el estado persistido (BBolt), publica `STATE` online y, al recibir datos de una sesión que no conoce, solicita `Node Control/Rebirth`.
 
-### Error: "Failed to publish device data"
-✓ Verificar que Mosquitto esté ejecutándose
-✓ Verificar puerto 1883: `netstat -an | findstr 1883`
-✓ Verificar configuración MQTT en `config.yaml`
+### WebSocket
 
-### No veo datos en mosquitto_sub
-✓ Verificar topic correcto: `spBv1.0/#`
-✓ Verificar que edge-node esté ejecutándose
-✓ Verificar logs de edge-node para errores
+`ws://localhost:8080/ws` emite mensajes `{"type":"METRIC","payload":{...}}` en cada actualización.
 
-## Herramientas Adicionales Útiles
+## Problemas comunes
 
-### MQTT Explorer (GUI)
-- Descarga: http://mqtt-explorer.com/
-- Permite visualizar todos los topics en una jerarquía
-- Útil para inspeccionar payloads Sparkplug
+- **`StatusBadNodeIDUnknown`** (OPC-UA): el `node_id` del YAML debe ser `s=SIDESAL.despacho.<Nombre>` con `namespace: 2`.
+- **S7 `connection refused`**: el simulador no corre como root o `ip` del YAML no es `127.0.0.1`.
+- **Modbus `illegal data address`**: las direcciones del YAML son direcciones PDU crudas (40000 = registro 40000); el simulador cubre 0–40099.
+- **No llegan datos al host**: el host y el Edge deben usar el mismo `group_id` y broker.
 
-### UaExpert (OPC-UA Client)
-- Descarga: https://www.unified-automation.com/downloads/opc-ua-clients.html
-- Permite explorar el address space del servidor OPC-UA
-- Útil para verificar node IDs y namespaces
-
-### ModScan (Modbus Client)
-- Windows: https://www.modscan.com/
-- Permite leer/escribir registros Modbus manualmente
-- Útil para verificar que el simulador funciona
-
-## Próximos Pasos
-
-Una vez que todo funcione:
-
-1. **Agregar más dispositivos**: Edita los YAML configs
-2. **Probar comandos**: Usa la API REST o WebSocket para enviar comandos
-3. **Implementar drivers reales**: Conecta a PLCs/dispositivos reales
-4. **Configurar persistencia**: Usa BBolt en lugar de memoria
-5. **Desplegar en producción**: Usa Docker o binarios compilados
-
-Para más detalles, ver:
-- [DRIVER_ARCHITECTURE.md](../../docs/DRIVER_ARCHITECTURE.md)
-- [TESTING_DRIVERS.md](../../docs/TESTING_DRIVERS.md)
+Más detalles en [TESTING_DRIVERS.md](../../docs/TESTING_DRIVERS.md) y [DRIVER_ARCHITECTURE.md](../../docs/DRIVER_ARCHITECTURE.md).

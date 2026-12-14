@@ -34,6 +34,7 @@ type S7Driver struct {
 	client         *S7Client
 	running        bool
 	degraded       error
+	lost           error // connection lost; the poller is reconnecting
 	dataHandlers   []ports.DataHandler
 	commandHandler ports.CommandHandler
 
@@ -81,7 +82,7 @@ func (d *S7Driver) Init(ctx context.Context) error {
 	}
 	d.mu.Lock()
 	prev := d.conn
-	d.conn, d.client, d.degraded = c, newS7Client(c), nil
+	d.conn, d.client, d.degraded, d.lost = c, newS7Client(c), nil, nil
 	d.mu.Unlock()
 	if prev != nil {
 		_ = prev.Close()
@@ -117,7 +118,7 @@ func (d *S7Driver) Stop() error {
 	d.mu.Lock()
 	d.running = false
 	c := d.conn
-	d.conn, d.client = nil, nil
+	d.conn, d.client, d.lost = nil, nil, nil
 	d.mu.Unlock()
 	if c != nil {
 		if err := c.Close(); err != nil {
@@ -129,11 +130,11 @@ func (d *S7Driver) Stop() error {
 }
 
 // IsConnected reports whether a connection is open and the driver is not
-// degraded.
+// degraded. While the poller is reconnecting after losing the PLC it is false.
 func (d *S7Driver) IsConnected() bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.conn != nil && d.degraded == nil
+	return d.conn != nil && d.degraded == nil && d.lost == nil
 }
 
 // Degraded returns the error that left the driver degraded, or nil.
@@ -204,12 +205,13 @@ func (d *S7Driver) ReloadConfig(configPath string) error {
 		return fmt.Errorf("%w: %v", drivers.ErrReloadRejected, err)
 	}
 
+	// Stop the poller first: it may replace the connection while reconnecting.
+	d.stopPolling()
+
 	d.mu.RLock()
 	oldCfg, oldConn, running := d.config, d.conn, d.running
 	wasDegraded := d.degraded != nil
 	d.mu.RUnlock()
-
-	d.stopPolling()
 
 	connectionChanged := endpoint(oldCfg.PLC) != endpoint(newCfg.PLC) || oldConn == nil || wasDegraded
 	newConn := oldConn
@@ -231,7 +233,7 @@ func (d *S7Driver) ReloadConfig(configPath string) error {
 			}
 			d.mu.Lock()
 			d.conn, d.client = restored, newS7Client(restored)
-			d.degraded = nil
+			d.degraded, d.lost = nil, nil
 			d.mu.Unlock()
 			if running {
 				d.startPolling()
@@ -244,7 +246,7 @@ func (d *S7Driver) ReloadConfig(configPath string) error {
 	d.config = newCfg
 	d.configPath = configPath
 	if connectionChanged {
-		d.conn, d.client = newConn, newS7Client(newConn)
+		d.conn, d.client, d.lost = newConn, newS7Client(newConn), nil
 	}
 	d.degraded = nil
 	d.mu.Unlock()
@@ -264,13 +266,16 @@ func endpoint(p S7PLC) plcEndpoint { return plcEndpoint{p.IP, p.Rack, p.Slot} }
 
 func (d *S7Driver) startPolling() {
 	d.mu.Lock()
-	cfg, client := d.config, d.client
+	cfg, client, degraded := d.config, d.client, d.degraded
 	ctx, cancel := context.WithCancel(context.Background())
 	d.pollCancel = cancel
+	if client == nil && degraded == nil && d.lost == nil {
+		d.lost = errors.New("not connected")
+	}
 	d.mu.Unlock()
 
-	if client == nil {
-		return
+	if degraded != nil {
+		return // a failed rollback left no usable connection; a reload retries
 	}
 	tags, err := cfg.tags()
 	if err != nil { // unreachable: configurations are validated on load
@@ -296,7 +301,9 @@ func (d *S7Driver) stopPolling() {
 }
 
 // poll reads every tag each interval and reports the ones that changed
-// (report by exception). The first cycle of a generation reports all.
+// (report by exception). The first cycle of a generation, and the first one
+// after a reconnection, report all. When every tag fails the connection is
+// considered lost: it is closed and dialed again on the following ticks.
 func (d *S7Driver) poll(ctx context.Context, client *S7Client, cfg S7Config, tags []tag) {
 	defer d.pollWG.Done()
 	ticker := time.NewTicker(time.Duration(cfg.PLC.PollInterval) * time.Millisecond)
@@ -311,9 +318,21 @@ func (d *S7Driver) poll(ctx context.Context, client *S7Client, cfg S7Config, tag
 		case <-ticker.C:
 		}
 
-		metrics, err := readTags(client, tags, last)
+		if client == nil {
+			if client = d.reconnect(ctx, cfg); client == nil {
+				continue
+			}
+			clear(last)
+		}
+
+		metrics, failed, err := readTags(client, tags, last)
 		if err != nil {
 			log.Printf("S7Driver: device %s: %v", deviceID, err)
+		}
+		if failed > 0 && failed == len(tags) {
+			d.connectionLost(ctx, client, err)
+			client = nil
+			continue
 		}
 		if ctx.Err() != nil || len(metrics) == 0 {
 			continue
@@ -329,9 +348,49 @@ func (d *S7Driver) poll(ctx context.Context, client *S7Client, cfg S7Config, tag
 	}
 }
 
+// connectionLost closes the connection of the current generation, if it is
+// still the driver's, and marks the driver disconnected.
+func (d *S7Driver) connectionLost(ctx context.Context, client *S7Client, cause error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ctx.Err() != nil || d.client != client {
+		return
+	}
+	if d.conn != nil {
+		_ = d.conn.Close()
+	}
+	d.conn, d.client, d.lost = nil, nil, cause
+	log.Printf("S7Driver: connection to PLC lost, reconnecting")
+}
+
+// reconnect dials the PLC once. The new connection becomes the driver's
+// unless the generation was cancelled meanwhile (Stop or ReloadConfig).
+func (d *S7Driver) reconnect(ctx context.Context, cfg S7Config) *S7Client {
+	c, err := d.dial(cfg.PLC)
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if err != nil {
+		if ctx.Err() == nil {
+			d.lost = err
+		}
+		return nil
+	}
+	if ctx.Err() != nil {
+		_ = c.Close()
+		return nil
+	}
+	if d.conn != nil {
+		_ = d.conn.Close()
+	}
+	d.conn, d.client, d.lost = c, newS7Client(c), nil
+	log.Printf("S7Driver: reconnected to PLC %q at %s", cfg.PLC.Name, cfg.PLC.IP)
+	return d.client
+}
+
 // readTags reads tags and returns the metrics whose value differs from last
-// (which is updated). Failed tags are skipped and summarized in the error.
-func readTags(client *S7Client, tags []tag, last map[string]any) ([]ports.MetricPayload, error) {
+// (which is updated) and how many tags failed. Failed tags are skipped and
+// summarized in the error.
+func readTags(client *S7Client, tags []tag, last map[string]any) ([]ports.MetricPayload, int, error) {
 	now := time.Now().UnixMilli()
 	var metrics []ports.MetricPayload
 	var errs []error
@@ -352,5 +411,5 @@ func readTags(client *S7Client, tags []tag, last map[string]any) ([]ports.Metric
 			Timestamp: now,
 		})
 	}
-	return metrics, errors.Join(errs...)
+	return metrics, len(errs), errors.Join(errs...)
 }

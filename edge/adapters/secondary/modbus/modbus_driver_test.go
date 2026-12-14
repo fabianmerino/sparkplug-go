@@ -375,3 +375,31 @@ func TestByteOrders(t *testing.T) {
 	v, _ := decodeRegister([]byte{0x33, 0x44, 0x11, 0x22}, reg)
 	assert.Equal(t, uint(0x11223344), v)
 }
+
+// TestUnreachableDeviceReportsDisconnected: while every read of a device
+// fails the driver is not connected; it recovers on the first good poll (the
+// transport reconnects by itself).
+func TestUnreachableDeviceReportsDisconnected(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "m.yaml")
+	writeConfig(t, path, "plc:502", "dev1", 5*time.Millisecond)
+	dialer := &fakeDialer{refuse: map[string]bool{}}
+	d, col := startDriver(t, dialer, path)
+	require.Eventually(t, func() bool { return col.count("dev1") > 0 }, 2*time.Second, 5*time.Millisecond)
+	require.True(t, d.IsConnected())
+
+	dialer.mu.Lock()
+	c := dialer.conns[len(dialer.conns)-1]
+	dialer.mu.Unlock()
+	setDown := func(down bool) {
+		c.mu.Lock()
+		defer c.mu.Unlock()
+		c.closed = down
+	}
+
+	setDown(true)
+	require.Eventually(t, func() bool { return !d.IsConnected() }, 2*time.Second, 5*time.Millisecond)
+	assert.Nil(t, d.Degraded(), "an unreachable device is not a configuration problem")
+
+	setDown(false)
+	require.Eventually(t, d.IsConnected, 2*time.Second, 5*time.Millisecond)
+}

@@ -341,7 +341,7 @@ func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) ([]ports.MetricPa
 		}
 	}
 
-	appendNumeric := func(configured []DNP3Point, category pointCategory, defaultType string) {
+	appendNumeric := func(configured []DNP3Point, category pointCategory, typeOf func(DNP3Point) string) {
 		for _, cp := range configured {
 			pv, ok := byKey[pointKey{category, cp.Index}]
 			if !ok {
@@ -354,10 +354,7 @@ func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) ([]ports.MetricPa
 			}
 			floatVal = floatVal*cp.Scale + cp.Offset
 
-			dataType := cp.DataType
-			if dataType == "" {
-				dataType = defaultType
-			}
+			dataType := typeOf(cp)
 
 			metrics = append(metrics, ports.MetricPayload{
 				Name:      cp.Name,
@@ -370,9 +367,15 @@ func (d *DNP3Driver) readOutstation(outstation DNP3Outstation) ([]ports.MetricPa
 
 	appendBinary(outstation.Points.BinaryInputs, categoryBinaryInput)
 	appendBinary(outstation.Points.BinaryOutputs, categoryBinaryOutput)
-	appendNumeric(outstation.Points.AnalogInputs, categoryAnalogInput, "Float")
-	appendNumeric(outstation.Points.AnalogOutputs, categoryAnalogOutput, "Float")
-	appendNumeric(outstation.Points.Counters, categoryCounter, "UInt32")
+	analogType := func(p DNP3Point) string {
+		if p.DataType == "" {
+			return "Float"
+		}
+		return p.DataType
+	}
+	appendNumeric(outstation.Points.AnalogInputs, categoryAnalogInput, analogType)
+	appendNumeric(outstation.Points.AnalogOutputs, categoryAnalogOutput, analogType)
+	appendNumeric(outstation.Points.Counters, categoryCounter, counterDataType)
 
 	return metrics, nil
 }

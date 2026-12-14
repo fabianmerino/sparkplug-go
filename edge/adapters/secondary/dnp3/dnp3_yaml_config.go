@@ -206,7 +206,7 @@ func LoadDNP3Config(path string) (*DNP3FileConfig, []ports.DeviceInfo, error) {
 		for _, point := range outstation.Points.Counters {
 			metrics = append(metrics, ports.MetricInfo{
 				Name:        point.Name,
-				DataType:    domain.MetricDataTypeUInt32,
+				DataType:    convertDNP3DataType(counterDataType(point)),
 				Address:     fmt.Sprintf("CTR:%d", point.Index),
 				Unit:        point.Unit,
 				Description: point.Description,
@@ -228,6 +228,20 @@ func LoadDNP3Config(path string) (*DNP3FileConfig, []ports.DeviceInfo, error) {
 }
 
 // convertDNP3DataType converts DNP3 data type string to domain.MetricDataType
+// counterDataType is the Sparkplug type of a counter: UInt32 for raw counts,
+// Double when a scale or offset makes the value fractional, unless the
+// configuration names a type.
+func counterDataType(p DNP3Point) string {
+	switch {
+	case p.DataType != "":
+		return p.DataType
+	case p.Scale == 1 && p.Offset == 0:
+		return "UInt32"
+	default:
+		return "Double"
+	}
+}
+
 func convertDNP3DataType(dataType string) domain.MetricDataType {
 	if dataType == "" {
 		return domain.MetricDataTypeFloat // Default for analog values
@@ -243,6 +257,8 @@ func convertDNP3DataType(dataType string) domain.MetricDataType {
 		return domain.MetricDataTypeFloat
 	case "Double":
 		return domain.MetricDataTypeDouble
+	case "UInt32":
+		return domain.MetricDataTypeUInt32
 	default:
 		return domain.MetricDataTypeFloat
 	}

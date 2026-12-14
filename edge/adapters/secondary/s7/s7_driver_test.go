@@ -531,3 +531,62 @@ func TestS7Config_DefaultsAndValidation(t *testing.T) {
 	_, _, err = LoadS7Config(write(head + "  inputs:\n    - {name: E1, address: E0.0, data_type: bool}\n  outputs:\n    - {name: A1, address: AW2, data_type: int16}\n"))
 	assert.NoError(t, err)
 }
+
+// TestS7Driver_ReconnectsAfterConnectionLoss simulates a PLC restart: every
+// read fails, the driver reports itself disconnected, keeps dialing while the
+// PLC is unreachable, and once it answers again republishes every tag.
+func TestS7Driver_ReconnectsAfterConnectionLoss(t *testing.T) {
+	d, fd, col, _ := newTestDriver(t, "10.0.0.9", 10)
+	require.NoError(t, d.Init(t.Context()))
+	require.NoError(t, d.Start())
+	require.Eventually(t, func() bool { return col.count() > 0 }, 2*time.Second, 5*time.Millisecond)
+	require.True(t, d.IsConnected())
+
+	// The PLC goes away: the open connection breaks and dials are refused.
+	fd.setFail("10.0.0.9", true)
+	lost := fd.last()
+	require.NoError(t, lost.Close())
+
+	require.Eventually(t, func() bool { return !d.IsConnected() }, 2*time.Second, 5*time.Millisecond)
+	dials := fd.dialCount()
+	require.Eventually(t, func() bool { return fd.dialCount() > dials+2 }, 2*time.Second, 5*time.Millisecond,
+		"the poller keeps retrying while the PLC is down")
+	assert.Error(t, d.ExecuteCommand("Line_1_PLC", "MotorSpeed", 1), "no writes without a connection")
+
+	// The PLC comes back with a new value.
+	batches := col.count()
+	fd.mu.Lock()
+	fd.setup = func(p *fakePLC) { p.set(areaDB, 1, 4, 0x00, 0x2A) } // MotorSpeed 42
+	fd.mu.Unlock()
+	fd.setFail("10.0.0.9", false)
+	require.Eventually(t, func() bool { return d.IsConnected() && col.count() > batches }, 2*time.Second, 5*time.Millisecond)
+
+	col.mu.Lock()
+	republished := col.batches[batches]
+	col.mu.Unlock()
+	assert.Len(t, republished, 9, "every tag is reported again after reconnecting")
+	assert.Equal(t, int16(42), republished["MotorSpeed"])
+	assert.NotSame(t, lost, fd.last())
+	require.NoError(t, d.ExecuteCommand("Line_1_PLC", "MotorSpeed", 7))
+}
+
+// TestS7Driver_StopWhilePLCUnreachable checks that Stop does not wait for, or
+// get undone by, a poller that is reconnecting.
+func TestS7Driver_StopWhilePLCUnreachable(t *testing.T) {
+	d, fd, _, _ := newTestDriver(t, "10.0.0.10", 5)
+	require.NoError(t, d.Init(t.Context()))
+	require.NoError(t, d.Start())
+	fd.setFail("10.0.0.10", true)
+	require.NoError(t, fd.last().Close())
+	require.Eventually(t, func() bool { return !d.IsConnected() }, 2*time.Second, 5*time.Millisecond)
+
+	fd.setFail("10.0.0.10", false)
+	require.NoError(t, d.Stop())
+	dials := fd.dialCount()
+	time.Sleep(50 * time.Millisecond)
+	assert.Equal(t, dials, fd.dialCount(), "no dial after Stop")
+	assert.False(t, d.IsConnected())
+	d.mu.RLock()
+	defer d.mu.RUnlock()
+	assert.Nil(t, d.conn)
+}

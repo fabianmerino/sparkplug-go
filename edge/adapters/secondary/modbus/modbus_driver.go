@@ -31,6 +31,7 @@ type ModbusDriver struct {
 	conn           conn
 	running        bool
 	degraded       error
+	unreachable    map[string]error // devices whose last poll failed entirely
 	dataHandlers   []ports.DataHandler
 	commandHandler ports.CommandHandler
 
@@ -123,7 +124,7 @@ func (d *ModbusDriver) Stop() error {
 	d.mu.Lock()
 	d.running = false
 	c := d.conn
-	d.conn = nil
+	d.conn, d.unreachable = nil, nil
 	d.mu.Unlock()
 	if c != nil {
 		if err := c.Close(); err != nil {
@@ -139,7 +140,7 @@ func (d *ModbusDriver) Stop() error {
 func (d *ModbusDriver) IsConnected() bool {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
-	return d.conn != nil && d.degraded == nil
+	return d.conn != nil && d.degraded == nil && len(d.unreachable) == 0
 }
 
 // Degraded returns the error that left the driver degraded, or nil.
@@ -281,6 +282,7 @@ func (d *ModbusDriver) startPolling() {
 	cfg, c := d.config, d.conn
 	ctx, cancel := context.WithCancel(context.Background())
 	d.pollCancel = cancel
+	d.unreachable = nil // a new generation starts without failures
 	d.mu.Unlock()
 
 	if c == nil {
@@ -320,6 +322,7 @@ func (d *ModbusDriver) pollDevice(ctx context.Context, c conn, device ModbusDevi
 			if err != nil {
 				log.Printf("ModbusDriver: device %s: %v", device.ID, err)
 			}
+			d.setReachable(ctx, device.ID, err != nil && len(metrics) == 0, err)
 			if ctx.Err() != nil || len(metrics) == 0 {
 				continue
 			}
@@ -332,6 +335,31 @@ func (d *ModbusDriver) pollDevice(ctx context.Context, c conn, device ModbusDevi
 				}
 			}
 		}
+	}
+}
+
+// setReachable records whether the last poll of a device failed entirely
+// (the device or the gateway is unreachable). The transport reconnects by
+// itself on the next request; this only makes IsConnected report it.
+func (d *ModbusDriver) setReachable(ctx context.Context, deviceID string, failed bool, err error) {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if ctx.Err() != nil {
+		return // a stale generation must not touch the current state
+	}
+	_, was := d.unreachable[deviceID]
+	switch {
+	case failed && !was:
+		if d.unreachable == nil {
+			d.unreachable = map[string]error{}
+		}
+		d.unreachable[deviceID] = err
+		log.Printf("ModbusDriver: device %s unreachable", deviceID)
+	case failed:
+		d.unreachable[deviceID] = err
+	case was:
+		delete(d.unreachable, deviceID)
+		log.Printf("ModbusDriver: device %s reachable again", deviceID)
 	}
 }
 
